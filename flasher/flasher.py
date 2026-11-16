@@ -16,6 +16,9 @@ from steps.modem_http import (detect_modem, try_login_any_host, upload_xml_auto,
                               set_upport_mode_http, get_device_info)
 from steps.wait_reboot import wait_reboot, wait_for_up, wait_for_port, ping_once
 from steps.batch import run_batch, pick_bin
+from steps.discovery import (discover, preferred_source_ip,
+                             DEFAULT_MULTICAST_IP, DEFAULT_PORT,
+                             DEFAULT_INTERVAL_MS, DEFAULT_TIMEOUT)
 from steps import ui
 
 DEFAULT_HOSTS = ["192.168.18.1", "192.168.100.1"]
@@ -65,6 +68,27 @@ def cmd_detect(args):
     else:
         log("Tidak ada modem terdeteksi. Cek kabel LAN & IP laptop (harus 192.168.100.2 atau 192.168.18.2 /24).", "ERR")
         return 1
+
+def cmd_search(args):
+    """Cari ONT di jaringan lewat probe multicast (setara 'Refresh' di .exe)."""
+    src = args.source_ip or preferred_source_ip()
+    log(f"Search: multicast {args.multicast_ip}:{args.port} "
+        f"via {src or '0.0.0.0'} (interval {args.interval} ms, timeout {args.timeout}s)")
+    found = discover(group=args.multicast_ip, port=args.port,
+                     timeout=args.timeout, interval_ms=args.interval,
+                     source_ip=src)
+    if not found:
+        log("Tidak ada ONT yang membalas probe multicast.", "WARN")
+        log("Cek kabel LAN dan IP laptop (biner memprioritaskan 192.168.x.x).", "WARN")
+        return 1
+    log(f"Ditemukan {len(found)} ONT:", "OK")
+    for i, d in enumerate(found, 1):
+        mac = d.get("mac") or "-"
+        ver = d.get("version") or "-"
+        log(f"  {i}. {d['ip']:<15} MAC {mac:<17} versi {ver}")
+    log("Gunakan IP di atas dengan: python3 flasher.py --host <IP> detect", "OK")
+    return 0
+
 
 def cmd_upload_xml(args):
     xml = args.xml
@@ -376,7 +400,19 @@ def cmd_full(args):
 def build_parser():
     p = argparse.ArgumentParser(description="5v5 FLASHER port Linux/Termux - flash firmware + ganti mode upstream ONT Huawei, tanpa Windows")
     p.add_argument("--host", default="auto", help="IP modem (default: auto detect 192.168.18.1 / 192.168.100.1)")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd", required=False)
+    s = sub.add_parser("search", help="Cari ONT via probe UDP multicast (seperti tombol Refresh di TOOLS FLASHER.exe)")
+    s.add_argument("--multicast-ip", default=DEFAULT_MULTICAST_IP,
+                   help=f"grup multicast tujuan (default: {DEFAULT_MULTICAST_IP})")
+    s.add_argument("--port", type=int, default=DEFAULT_PORT,
+                   help=f"port UDP tujuan (default: {DEFAULT_PORT})")
+    s.add_argument("--source-ip", default=None,
+                   help="IP kartu jaringan sumber (default: IP 192.168.x.x pertama)")
+    s.add_argument("--interval", type=int, default=DEFAULT_INTERVAL_MS,
+                   help=f"jarak antar probe dalam ms (default: {DEFAULT_INTERVAL_MS})")
+    s.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
+                   help=f"durasi pencarian dalam detik (default: {DEFAULT_TIMEOUT})")
+    s.set_defaults(func=cmd_search)
     s = sub.add_parser("detect", help="Deteksi modem di jaringan")
     s.set_defaults(func=cmd_detect)
     s = sub.add_parser("upload-xml", help="Upload file config XML ke modem (menggantikan upload manual)")
@@ -433,6 +469,13 @@ def main():
     plain = len(argv) != (len(sys.argv) - 1)
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.cmd is None:
+        print("Perintah yang tersedia:")
+        for name, h in [("search","Cari ONT via multicast"),("detect","Deteksi modem"),("backup","Backup config"),("aio","Equipmode+epon"),("full","Alur lengkap"),("batch","Mode station"),("flash-web","Flash firmware via web"),("epon","Set EPON"),("equipmode","Equipmode"),("upload-xml","Upload config"),("reboot","Reboot"),("detect",""),]:
+            pass
+        # tampilkan help dan keluar
+        parser.print_help()
+        sys.exit(0)
     if not hasattr(args, "host"):
         # cari global --host jika dipanggil sebagai `flasher.py --host X cmd`
         args.host = "auto"
