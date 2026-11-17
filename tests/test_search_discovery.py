@@ -73,6 +73,23 @@ def test_defaults_match_binary():
     assert discovery.BROADCAST_IP == "255.255.255.255"
 
 
+def test_preferred_source_ip_prioritizes_ont_network():
+    ips = ["192.168.111.7", "192.168.18.2", "192.168.100.22"]
+    assert discovery.preferred_source_ip(ips) == "192.168.100.22"
+
+
+def test_preferred_source_ip_falls_back_to_18_network():
+    ips = ["192.168.111.7", "192.168.18.2"]
+    assert discovery.preferred_source_ip(ips) == "192.168.18.2"
+
+
+def test_preferred_source_ip_then_other_private():
+    assert discovery.preferred_source_ip(["192.168.111.7", "10.0.0.5"]) == \
+        "192.168.111.7"
+    assert discovery.preferred_source_ip(["10.0.0.5", "172.20.0.9"]) == "10.0.0.5"
+    assert discovery.preferred_source_ip([]) is None
+
+
 def test_discover_sends_multicast_and_broadcast_by_default(monkeypatch):
     _setup(monkeypatch)
     discovery.discover(timeout=1.5, interval_ms=100, source_ip="192.168.18.2",

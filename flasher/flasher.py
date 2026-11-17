@@ -438,7 +438,7 @@ def build_parser():
     s.add_argument("--port", type=int, default=DEFAULT_PORT,
                    help=f"port UDP tujuan (default: {DEFAULT_PORT})")
     s.add_argument("--source-ip", default=None,
-                   help="IP kartu jaringan sumber (default: IP 192.168.x.x pertama)")
+                   help="IP kartu jaringan sumber (default: 192.168.100.x, lalu 192.168.18.x)")
     s.add_argument("--interval", type=int, default=DEFAULT_INTERVAL_MS,
                    help=f"jarak antar probe dalam ms (default: {DEFAULT_INTERVAL_MS})")
     s.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,

@@ -174,8 +174,18 @@ def local_ipv4_addresses():
 
 
 def preferred_source_ip(addresses=None):
-    """Pilih IP sumber: utamakan ``192.168.`` seperti biner, lalu private."""
+    """Pilih IP sumber yang satu subnet dengan modem.
+
+    Prioritas: ``192.168.100.`` (jaringan ONT/batch), lalu ``192.168.18.``
+    (jaringan ONT alternatif), lalu 192.168.x.x lain, baru private. WiFi
+    seperti 192.168.111.x tidak boleh menang hanya karena lebih dulu
+    terdeteksi — probe harus keluar lewat adapter LAN yang terhubung modem.
+    """
     addresses = addresses if addresses is not None else local_ipv4_addresses()
+    for prefix in ("192.168.100.", "192.168.18."):
+        for ip in addresses:
+            if ip.startswith(prefix):
+                return ip
     for ip in addresses:
         if ip.startswith("192.168."):
             return ip
