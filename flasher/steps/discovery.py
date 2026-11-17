@@ -44,10 +44,14 @@ OFF_FRAME_SIZE = 0xE4
 OFF_TRAILER = 0xF0
 STRING_SIZE = 64
 
-# Default dipilih oleh implementasi ini (biner menyimpannya di UI/registry,
-# jadi tidak ada literal di dalam file). Bisa diubah lewat CLI.
-DEFAULT_MULTICAST_IP = "239.255.255.250"
-DEFAULT_PORT = 4891        # 0x131b, salah satu konstanta port di SERVICE setup
+# Nilai asli dari biner (bukan tebakan):
+#   * Dialog OnInitDialog: IPM_SETADDRESS dengan 0xe0000063 = 224.0.0.99
+#     (disassembly 0x43672a).
+#   * CtlPacketSender: sendto ke 0xffffffff (255.255.255.255) dengan
+#     SO_BROADCAST, port = htons(0x1add) = 6877 (disassembly 0x404fd1).
+DEFAULT_MULTICAST_IP = "224.0.0.99"
+DEFAULT_PORT = 6877
+BROADCAST_IP = "255.255.255.255"
 DEFAULT_INTERVAL_MS = 1000  # sama dengan default Sleep() di CtlPacketSender.cpp
 DEFAULT_TIMEOUT = 4.0
 RECV_TIMEOUT = 0.25
@@ -186,8 +190,13 @@ def preferred_source_ip(addresses=None):
 # --- Discovery -------------------------------------------------------------
 def discover(group=DEFAULT_MULTICAST_IP, port=DEFAULT_PORT,
              timeout=DEFAULT_TIMEOUT, interval_ms=DEFAULT_INTERVAL_MS,
-             source_ip=None, packet=None, sock_factory=None, clock=None):
-    """Kirim probe multicast dan kumpulkan balasan ONT.
+             source_ip=None, packet=None, sock_factory=None, clock=None,
+             broadcast=True):
+    """Kirim probe multicast + broadcast dan kumpulkan balasan ONT.
+
+    Biner asli mengirim packet kontrol ke grup multicast (224.0.0.99) dan
+    sekaligus me-broadcast ke 255.255.255.255. Keduanya dipakai default di
+    sini. Set ``broadcast=False`` untuk hanya multicast.
 
     Fungsi ini tidak pernah menulis ke modem. ``sock_factory`` dan ``clock``
     bisa diganti di test supaya tidak memakai jaringan sungguhan.
@@ -214,10 +223,18 @@ def discover(group=DEFAULT_MULTICAST_IP, port=DEFAULT_PORT,
 
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        except OSError:
-            pass
+        # CtlPacketSender.cpp mengirim ke 0xffffffff (255.255.255.255)
+        # dengan SO_BROADCAST, di samping grup multicast dari UI.
+        if broadcast or str(group) == BROADCAST_IP:
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except OSError:
+                pass
+        if str(group) != BROADCAST_IP:
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+            except OSError:
+                pass
         sock.bind((source_ip or "0.0.0.0", 0))
         if source_ip:
             try:
@@ -225,14 +242,26 @@ def discover(group=DEFAULT_MULTICAST_IP, port=DEFAULT_PORT,
                                 socket.inet_aton(source_ip))
             except OSError:
                 pass
+        # Gabung grup multicast supaya balasan ONT ikut tertangkap.
+        if str(group) != BROADCAST_IP:
+            try:
+                mreq = socket.inet_aton(group) + socket.inet_aton(
+                    source_ip or "0.0.0.0")
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            except (OSError, AttributeError):
+                pass
         sock.settimeout(RECV_TIMEOUT)
 
         while clock.time() < deadline:
             if clock.time() >= next_send:
-                try:
-                    sock.sendto(packet, (group, int(port)))
-                except OSError:
-                    pass
+                targets = [(group, int(port))]
+                if broadcast and str(group) != BROADCAST_IP:
+                    targets.append((BROADCAST_IP, int(port)))
+                for target in targets:
+                    try:
+                        sock.sendto(packet, target)
+                    except OSError:
+                        pass
                 next_send = clock.time() + interval
 
             try:
