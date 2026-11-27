@@ -42,6 +42,13 @@ desktop.ini
 flasher/target/
 toolflash/
 
+# GUI desktop (Electron + Rust) diarsipkan lokal, bukan bagian dari repo CLI
+desktop/
+flasher/src/
+flasher/Cargo.toml
+flasher/Cargo.lock
+flasher/toolflash.sh
+
 # File sementara / cadangan editor
 *.bak
 

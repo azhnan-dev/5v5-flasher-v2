@@ -9,21 +9,6 @@ Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di
 > sebagai referensi), dan `flash.bat` (dobel-klik di Windows).
 > Firmware `.bin` ditaruh sendiri di folder ini — tidak disertakan di repo.
 
-## Menjalankan di Linux (pengganti TOOLS FLASHER.exe)
-
-Aplikasi berjendela sudah disiapkan supaya bisa dipakai tanpa mengetik perintah panjang:
-
-```bash
-cd 5v5-flasher-v2/flasher
-./toolflash.sh
-```
-
-Jendela yang muncul berisi tombol-tombol untuk deteksi modem, cari ONT,
-pilih firmware/config, flash lewat web atau multicast, set mode, dan mode
-station (colok-cabut otomatis). Hasil setiap langkah tampil langsung di panel
-kanan. Pekerjaan yang mengubah modem akan meminta konfirmasi dulu.
-Pertama kali dijalankan aplikasi akan dikompilasi otomatis (butuh Rust/cargo).
-
 ## Apa yang sudah diporting (semua sudah teruji di ONT nyata)
 
 | Fitur asli | Perintah baru | File |
