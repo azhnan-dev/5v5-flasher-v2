@@ -37,3 +37,18 @@ desktop.ini
 
 # Log lokal
 *.log
+
+# Build artifacts Rust / hasil kompilasi (jangan masuk repo)
+flasher/target/
+toolflash/
+
+# File sementara / cadangan editor
+*.bak
+
+# Artifact sesi agent (bukan source proyek)
+flasher/craft.json
+flasher/feed.json
+flasher/usage.json
+flasher/investigation.cany/
+flasher/capture/
+flasher/inbox/

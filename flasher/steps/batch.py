@@ -24,7 +24,7 @@ import datetime
 
 from steps.modem_http import (detect_modem, login_host, get_device_info, short_serial,
                               download_config, upload_xml_auto, upload_firmware,
-                              get_upport_mode)
+                              get_upport_mode, set_upport_mode_http)
 from steps.wait_reboot import wait_for_up, wait_for_port, port_open
 from steps.telnet_client import run_sequence
 from steps import ui
@@ -123,7 +123,7 @@ def pick_bin(version, bin_default=None, bin_map=None):
     return bin_default, "default"
 
 
-def wait_for_removal(hosts=None, stable=8, poll=2, quiet=False):
+def wait_for_removal(hosts=None, stable=4, poll=2, quiet=False):
     """Tunggu sampai modem benar-benar DICABUT (semua host mati selama `stable` detik)."""
     hosts = hosts or DEFAULT_HOSTS
     down_since = None
@@ -155,6 +155,41 @@ def login_wait(host, timeout=180, poll=5, quiet=False):
         if not quiet:
             log(f"Login belum siap di {host}, tunggu {poll}s...")
         time.sleep(poll)
+
+
+def _retry_web(fn, attempts=3, delay=5, what="operasi web"):
+    """Ulangi operasi web yang gagal transient (koneksi putus / halaman 'Waiting...').
+
+    Return (ok, hasil_terakhir). `hasil_terakhir` bisa tuple dari fungsi aslinya
+    atau exception terakhir - pemanggil hanya memakainya untuk pesan error.
+    """
+    last = None
+    for i in range(attempts):
+        try:
+            value = fn()
+            ok = bool(value[0]) if isinstance(value, tuple) else bool(value)
+            if ok:
+                return True, value
+            last = value
+        except Exception as e:
+            last = e
+        if i + 1 < attempts:
+            log(f"{what} belum berhasil ({type(last).__name__ if isinstance(last, Exception) else last!r}), "
+                f"ulang {i + 2}/{attempts}...", "WARN")
+            time.sleep(delay)
+    return False, last
+
+
+def _telnet_rejected(result):
+    """True kalau shell telnet firmware menolak perintah (whitelist beda).
+
+    `run_sequence` menganggap perintah 'sukses' selama prompt balik, walaupun
+    modem menjawab ERROR::Command is not existed. Jadi harus cek isi hasilnya.
+    """
+    text = str(result).lower()
+    return ("command is not existed" in text or
+            "input para is not right" in text or
+            "command not found" in text)
 
 
 def _csv_append(backup_root, row):
@@ -241,7 +276,9 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     ui.step(4)
     if xml:
         with ui.Spinner(f"Upload config {os.path.basename(xml)}"):
-            okx = upload_xml_auto(xml, hosts=[host], verbose=False)
+            okx, _ = _retry_web(
+                lambda: upload_xml_auto(xml, hosts=[host], verbose=False),
+                what="Upload config")
         if not okx:
             res["status"], res["note"] = "failed", "upload config gagal"
             return res
@@ -268,7 +305,9 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     if bin_use:
         log(f"Firmware dipakai: {os.path.basename(str(bin_use))}  ({why})")
         with ui.Spinner(f"Upload firmware {os.path.basename(str(bin_use))}"):
-            okf, resp = upload_firmware(host, cookie, bin_use, verbose=False)
+            okf, resp = _retry_web(
+                lambda: upload_firmware(host, cookie, bin_use, verbose=False),
+                what="Upload firmware")
         res["flash_resp"] = " ".join(str(resp).split())[:120]
         if not okf:
             res["status"], res["note"] = "failed", "firmware ditolak web"
@@ -297,29 +336,59 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     # --- 6) equipmode ---
     ui.step(6)
     with ui.Spinner("EquipMode.sh on"):
-        ok1, _ = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_1, verbose=False)
-    time.sleep(2)
-    with ui.Spinner("restorehwmode.sh (mode default pabrik)"):
-        ok2, _ = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_2, verbose=False)
-    if not (ok1 or ok2):
-        res["status"], res["note"] = "failed", "equipmode gagal"
-        return res
-    log("EquipMode selesai. Modem reboot ...", "OK")
-    time.sleep(10)
-    # PENTING: selama equip mode, WEB UI MATI (cuma telnet yang hidup).
-    # Menunggu port 80 di sini = menunggu selamanya (bug lama: batch stuck di step 6).
-    with ui.Spinner("Menunggu modem kembali (via telnet)"):
-        host2 = wait_for_telnet(hosts=[host], timeout=300, quiet=True)
-    if not host2:
-        res["status"], res["note"] = "failed", "modem tidak kembali setelah equipmode (telnet timeout 300s)"
-        return res
-    host = host2
-    log(f"Modem kembali di {host} (via telnet)", "OK")
+        ok1, r1 = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_1, verbose=False)
+    telnet_rejected = _telnet_rejected(r1)
+    ok2 = False
+    if not telnet_rejected:
+        time.sleep(2)
+        with ui.Spinner("restorehwmode.sh (mode default pabrik)"):
+            ok2, r2 = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_2, verbose=False)
+        telnet_rejected = telnet_rejected or _telnet_rejected(r2)
+    if telnet_rejected:
+        # Mis. V5R022C10S164: EquipMode.sh/restorehwmode.sh tidak ada di whitelist.
+        # Tidak ada perintah yang dijalankan, jadi tidak ada reboot untuk ditunggu.
+        log("Telnet firmware ini tidak menyediakan EquipMode.sh - "
+            "lewati equipmode, lanjut lewat web.", "WARN")
+        res["note"] = "equipmode dilewati (telnet ditolak firmware)"
+    else:
+        if not (ok1 or ok2):
+            res["status"], res["note"] = "failed", "equipmode gagal"
+            return res
+        log("EquipMode selesai. Modem reboot ...", "OK")
+        time.sleep(10)
+        # PENTING: selama equip mode, WEB UI MATI (cuma telnet yang hidup).
+        # Menunggu port 80 di sini = menunggu selamanya (bug lama: batch stuck di step 6).
+        with ui.Spinner("Menunggu modem kembali (via telnet)"):
+            host2 = wait_for_telnet(hosts=[host], timeout=300, quiet=True)
+        if not host2:
+            res["status"], res["note"] = "failed", "modem tidak kembali setelah equipmode (telnet timeout 300s)"
+            return res
+        host = host2
+        log(f"Modem kembali di {host} (via telnet)", "OK")
 
     # --- 7) set EPON ---
     ui.step(7)
     with ui.Spinner("set upport mode 2 (EPON)"):
-        oke, _ = run_sequence(host, "root", "admin", SEQ_EPON_EPON, verbose=False)
+        oke, r3 = run_sequence(host, "root", "admin", SEQ_EPON_EPON, verbose=False)
+    if _telnet_rejected(r3) or not oke:
+        # Fallback web: set.cgi dengan y=...ResetBoard di URL (sudah sesuai form asli).
+        log("Telnet 'set upport mode' tidak tersedia - set EPON lewat web UI.", "WARN")
+        if wait_for_port(host, 80, timeout=90, verbose=False):
+            okv, ckv = login_wait(host, timeout=90, quiet=True)
+        else:
+            okv, ckv = False, ""
+        if okv:
+            try:
+                oku, webresp = set_upport_mode_http(host, ckv, 2, reboot=True, verbose=False)
+                oke = bool(oku)
+                if not oke:
+                    log(f"Web set.cgi ditolak: {str(webresp)[:120]}", "WARN")
+            except Exception as e:
+                # Modem reboot tepat setelah set.cgi -> koneksi putus. Ini normal.
+                log(f"Web set.cgi terputus (modem reboot): {type(e).__name__}", "WARN")
+                oke = True
+        else:
+            oke = False
     if not oke:
         res["status"], res["note"] = "failed", "set upport mode gagal"
         return res
@@ -336,6 +405,9 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     ui.step(8)
     ok = False
     cookie = ""
+    # catatan dari step 6 (mis. "equipmode dilewati") tetap dibawa ke hasil akhir
+    prev_note = res.get("note", "")
+    prefix = f"{prev_note} | " if prev_note else ""
     with ui.Spinner("Verifikasi (menunggu web UI hidup)"):
         host2 = wait_for_modem(hosts=[host], timeout=240, quiet=True)
         if host2:
@@ -347,16 +419,16 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
         mode = get_upport_mode(host, cookie)
         res["upport_mode"] = mode or "?"
         if mode == "2":
-            res["status"], res["note"] = "ok", "EPON aktif (mode=2)"
+            res["status"], res["note"] = "ok", prefix + "EPON aktif (mode=2)"
         else:
-            res["status"], res["note"] = "warning", f"upport mode={mode} (bukan 2)"
+            res["status"], res["note"] = "warning", prefix + f"upport mode={mode} (bukan 2)"
         if bin_use and res["software"] and res["software_final"] \
                 and res["software"] == res["software_final"]:
             res["note"] += " | PERHATIAN: versi firmware tidak berubah"
             log(f"Versi firmware TIDAK berubah (tetap {res['software_final']}) - "
                 f"flash sepertinya tidak berefek.", "WARN")
     else:
-        res["status"], res["note"] = "warning", "verifikasi gagal (web tidak hidup)"
+        res["status"], res["note"] = "warning", prefix + "verifikasi gagal (web tidak hidup)"
     res["host"] = host
     return res
 

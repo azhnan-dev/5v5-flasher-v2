@@ -1,4 +1,4 @@
-﻿"""
+"""
 modem_http.py - Login web modem + upload config XML
 Tanpa dependensi eksternal (urllib stdlib), kompatibel Linux + Termux.
 Menggantikan upload manual via Settings > Maintenance > Configuration File (step.md:11)
@@ -26,6 +26,7 @@ except ImportError:
 CREDENTIALS = [
     ("Epadmin", "adminEp", "192.168.18.1"),
     ("telecomadmin", "admintelecom", "192.168.100.1"),
+    ("Support", "theworldinyourhand", "192.168.100.1"),  # ONT ex-Telkom
 ]
 
 DEFAULT_TIMEOUT = 10
@@ -194,7 +195,8 @@ def try_login_any_host(hosts=None, credentials=None, verbose=True):
     if hosts is None:
         hosts = ["192.168.18.1", "192.168.100.1"]
     if credentials is None:
-        credentials = [("Epadmin", "adminEp"), ("telecomadmin", "admintelecom"), ("admin", "admin"), ("root", "admin")]
+        credentials = [("Epadmin", "adminEp"), ("telecomadmin", "admintelecom"),
+                       ("Support", "theworldinyourhand"), ("admin", "admin"), ("root", "admin")]
     for host in hosts:
         for user, pwd in credentials:
             ok, cookie, method = _persistent_login(host, user, pwd, verbose=verbose)
@@ -445,6 +447,7 @@ def download_config(host, cookie, out_path, verbose=True):
         "Content-Type": "application/x-www-form-urlencoded",
         "Content-Length": str(len(body)),
         "Referer": f"http://{host}{CFG_PAGE}",
+        "User-Agent": "Mozilla/5.0",
     }
     if cookie:
         headers["Cookie"] = cookie
@@ -535,12 +538,15 @@ def set_upport_mode_http(host, cookie, mode, upportid=None, reboot=True, verbose
         ("x.X_HW_MainUpPort", main_up),
         ("x.X_HW_Token", onttoken),
     ]
-    if reboot:
-        params.append(("y.InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard", ""))
     body = urllib.parse.urlencode(params).encode()
+    # Form asli (CommonSubmitForm di mainupportconfig.asp) menaruh
+    # y=...ResetBoard di QUERY STRING, bukan di body. Kalau dikirim di body,
+    # modem membalas error 0x1 ("Check whether the input parameters are correct").
     path = ("/html/ssmp/mainupportcfg/set.cgi?"
-            "&x=InternetGatewayDevice.DeviceInfo"
-            "&RequestFile=html/ssmp/mainupportcfg/mainupportconfig.asp")
+            "&x=InternetGatewayDevice.DeviceInfo")
+    if reboot:
+        path += "&y=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard"
+    path += "&RequestFile=html/ssmp/mainupportcfg/mainupportconfig.asp"
     headers = {
         "Host": host,
         "Content-Type": "application/x-www-form-urlencoded",
@@ -563,10 +569,16 @@ def set_upport_mode_http(host, cookie, mode, upportid=None, reboot=True, verbose
 
 
 def login_host(host, verbose=True):
-    """Login ke satu host tertentu (Epadmin lalu telecomadmin). Return (ok, cookie)."""
-    creds = [("Epadmin", "adminEp"), ("telecomadmin", "admintelecom")]
+    """Login ke satu host. Return (ok, cookie).
+
+    Urutan: Epadmin/telecomadmin dulu, Support/theworldinyourhand (ONT ex-Telkom)
+    jadi fallback terakhir supaya modem normal tidak kena attempt ekstra.
+    """
+    creds = [("Epadmin", "adminEp"), ("telecomadmin", "admintelecom"),
+             ("Support", "theworldinyourhand")]
     if host == "192.168.100.1":
-        creds = [("telecomadmin", "admintelecom"), ("Epadmin", "adminEp")]
+        creds = [("telecomadmin", "admintelecom"), ("Epadmin", "adminEp"),
+                 ("Support", "theworldinyourhand")]
     for user, pwd in creds:
         ok, cookie, method = _persistent_login(host, user, pwd, verbose=verbose)
         if ok:

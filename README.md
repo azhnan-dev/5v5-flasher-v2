@@ -58,7 +58,6 @@ Atau cukup **dobel-klik `flasher\flash.bat`**.
 
 | Fitur | Perintah |
 |---|---|
-| **Cari ONT via UDP multicast (setara tombol Refresh di `.exe`)** | **`search`** |
 | Deteksi modem + tes login | `detect` |
 | Backup config asli modem | `backup` |
 | Upload config default (`.xml`) | `upload-xml` |
@@ -68,32 +67,7 @@ Atau cukup **dobel-klik `flasher\flash.bat`**.
 | Alur lengkap step-by-step | `full` |
 | **Stasiun otomatis: colok-cabut, ganti modem sendiri** | **`batch`** |
 | Tampilan terminal keren (warna, STEP, progress, alert) | otomatis / `--plain` |
-| Unit test tanpa modem (126 test) | `python -m pytest` |
-
-### `search` — pencarian ONT ala `TOOLS FLASHER.exe`
-
-Biner Windows aslinya ("ONT brxace FLASHER 2021" / `OntSoftwareBroadcaster`)
-menemukan ONT dengan mengirim packet kontrol **244 byte** berformat
-`WAPP ... ENDC` lewat **UDP multicast** berulang (default tiap 1000 ms), lalu
-mengumpulkan balasan yang berisi IP/MAC/versi. Kartu jaringan sumber dipilih
-dari hasil `GetAdaptersInfo()` dengan memprioritaskan alamat `192.168.*`.
-
-Perintah `search` mengimplementasikan alur yang sama dengan Python `stdlib`
-(tanpa mengubah modem):
-
-```bash
-python3 flasher.py search                       # grup/port default, 4 detik
-python3 flasher.py search --timeout 8 --interval 500
-python3 flasher.py search --multicast-ip 239.1.2.3 --port 4891
-python3 flasher.py search --source-ip 192.168.18.2
-```
-
-Bukti Analisis statis (evidence ID Ghidra/REA), batasan, dan rincian offset
-packet ada di [`docs/evidence-search-reverse-engineering.md`](docs/evidence-search-reverse-engineering.md).
-
-> Catatan: alamat/port multicast default biner asli disimpan di UI/registry,
-> bukan literal di file. Nilai default di implementasi ini bisa diubah lewat
-> flag di atas. `detect` tetap memakai HTTP ke IP modem yang sudah dikenal.
+| Unit test tanpa modem (105 test) | `python -m pytest` |
 
 - **Anti-dobel**: modem dengan Serial Number sama tidak diproses dua kali.
 - **Backup otomatis per modem** ke `backup/<SERIAL>/`.

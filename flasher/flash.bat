@@ -8,9 +8,9 @@ echo  ==========================================================
 echo   5v5 FLASHER  -  STATION MODE
 echo   Colok modem -^> proses otomatis -^> cabut -^> colok lagi
 echo.
-echo   Catatan: kalau GUI/web modem TIDAK bisa dibuka setelah
-echo   equipmode, itu NORMAL (modem sedang equip mode = web mati).
-echo   Tool ini menunggu lewat telnet, bukan web.
+echo   Catatan: kalau web modem sesaat "Waiting..." atau perintah
+echo   telnet ditolak firmware, tool OTOMATIS retry / pakai jalur web.
+echo   Mode station terus berjalan sampai Ctrl+C ditekan.
 echo.
 echo   Tekan Ctrl+C kapan saja untuk berhenti.
 echo  ==========================================================

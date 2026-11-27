@@ -1,4 +1,4 @@
-﻿"""
+"""
 wait_reboot.py - Deteksi modem reboot via ping + port check.
 Pengganti "restart modem 1-2 menit boot up" di step.md:15-17.
 Tanpa dependensi eksternal, pakai subprocess ping + socket.

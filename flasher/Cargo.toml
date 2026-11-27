@@ -1,0 +1,16 @@
+[package]
+name = "toolflash-linux"
+version = "1.0.0"
+edition = "2021"
+description = "Linux desktop replacement for TOOLS FLASHER.exe (OntSoftwareBroadcaster)"
+
+[[bin]]
+name = "toolflash"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "=0.31.1"
+egui = "=0.31.1"
+
+[profile.release]
+opt-level = 2

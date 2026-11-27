@@ -1,4 +1,4 @@
-﻿# 5v5 FLASHER — Port Linux / Termux (Fase 1 + Fase 2 SELESAI)
+# 5v5 FLASHER — Port Linux / Termux (Fase 1 + Fase 2 SELESAI)
 
 Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di **Linux PC** dan **Android Termux** tanpa butuh Windows.
 
@@ -8,6 +8,21 @@ Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di
 > yang dipakai `upload-xml`/`full`/`batch`), `legacy/` (skrip Windows & catatan alur asli
 > sebagai referensi), dan `flash.bat` (dobel-klik di Windows).
 > Firmware `.bin` ditaruh sendiri di folder ini — tidak disertakan di repo.
+
+## Menjalankan di Linux (pengganti TOOLS FLASHER.exe)
+
+Aplikasi berjendela sudah disiapkan supaya bisa dipakai tanpa mengetik perintah panjang:
+
+```bash
+cd 5v5-flasher-v2/flasher
+./toolflash.sh
+```
+
+Jendela yang muncul berisi tombol-tombol untuk deteksi modem, cari ONT,
+pilih firmware/config, flash lewat web atau multicast, set mode, dan mode
+station (colok-cabut otomatis). Hasil setiap langkah tampil langsung di panel
+kanan. Pekerjaan yang mengubah modem akan meminta konfirmasi dulu.
+Pertama kali dijalankan aplikasi akan dikompilasi otomatis (butuh Rust/cargo).
 
 ## Apa yang sudah diporting (semua sudah teruji di ONT nyata)
 
@@ -106,7 +121,21 @@ python3 flasher.py upport-web [--mode epon] [--host IP]  # set mode via web (tan
 python3 flasher.py reboot [--host IP]             # reboot modem via telnet
 python3 flasher.py batch [--xml f] [--bin f] [--bin-r020 f] [--bin-r022 f]   # MODE STATION: proses modem otomatis satu per satu
 python3 flasher.py flash <file.bin>               # STUB lama (UDP multicast, tidak dipakai)
+python3 flasher.py flash-mcast <file.bin>         # flash via UDP multicast (jalur OSBC, tanpa web/telnet)
+python3 flasher.py search                         # cari ONT via probe multicast (tombol Refresh .exe)
 ```
+
+> **`flash-mcast`** dipakai untuk modem yang **tidak punya halaman firmware
+> upgrade di web** (mis. HG8145V5 `V5R020C10S271` → `/firmware.asp` 404).
+> Ini port dari `CDataPacketSender` di `TOOLS FLASHER.exe` (analisis statis,
+> lihat `docs/evidence-multicast-flash.md`). Flag: `--multicast-ip`, `--port`,
+> `--source-ip`, `--frame-size`, `--control-interval`, `--data-interval`,
+> `--tail`, `--timeout`. Contoh:
+> ```bash
+> python3 flasher.py flash-mcast R020.bin --source-ip 192.168.100.22 --frame-size 512
+> ```
+> ⚠️ Analisis berasal dari dekompilasi biner, **bukan packet capture** — validasi
+> dengan Wireshark disarankan sebelum dipakai massal.
 
 `--host auto` (default) akan auto-detect. Isi manual contoh: `--host 192.168.18.1`
 
