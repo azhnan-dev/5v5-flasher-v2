@@ -129,6 +129,7 @@ def test_process_one_firmware_ditolak(monkeypatch, tmp_path):
     monkeypatch.setattr(batch, "wait_for_modem",
                         lambda hosts=None, poll=3, timeout=None, quiet=False: "192.168.100.1")
     monkeypatch.setattr(batch, "upload_firmware", lambda *a, **k: (False, "ditolak"))
+    monkeypatch.setattr(batch, "wait_for_down", lambda *a, **k: True)
     monkeypatch.setattr(batch, "time", NoSleepTime())
 
     res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
@@ -280,6 +281,12 @@ def _full_fakes(monkeypatch, calls, mode="2", software="V5R022C10S167"):
     monkeypatch.setattr(batch, "upload_xml_auto", lambda *a, **k: True)
     monkeypatch.setattr(batch, "upload_firmware", lambda *a, **k: (True, "ok"))
     monkeypatch.setattr(batch, "wait_for_up", lambda *a, **k: True)
+
+    def fake_down(*a, **k):
+        calls["down"] = calls.get("down", 0) + 1
+        return True
+
+    monkeypatch.setattr(batch, "wait_for_down", fake_down)
     monkeypatch.setattr(batch, "wait_for_port", lambda *a, **k: True)
     monkeypatch.setattr(batch, "run_sequence", lambda *a, **k: (True, "ok"))
     monkeypatch.setattr(batch, "get_upport_mode", lambda host, cookie: mode)
@@ -678,3 +685,25 @@ def test_verifikasi_telnet_mode_bukan_epon_jadi_warning(monkeypatch, tmp_path):
     assert res["status"] == "warning"
     assert res["upport_mode"] == "1"
     assert "bukan 2" in res["note"]
+
+
+# --- reboot ditunggu lewat ping, bukan sleep buta -----------------------
+
+def test_reboot_start_ditunggu_lewat_ping_down(monkeypatch, tmp_path):
+    """Dulu tiap titik reboot pakai time.sleep(10) - sekarang tunggu ping hilang."""
+    calls = {}
+    _full_fakes(monkeypatch, calls)
+
+    batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                      backup_root=str(tmp_path), quiet=True)
+
+    # minimal: sesudah upload config + sesudah set EPON
+    assert calls.get("down", 0) >= 2
+
+
+def test_wait_reboot_start_tahan_error_ping(monkeypatch):
+    def meledak(*a, **k):
+        raise RuntimeError("ping error")
+
+    monkeypatch.setattr(batch, "wait_for_down", meledak)
+    batch._wait_reboot_start("h")      # tidak boleh melempar

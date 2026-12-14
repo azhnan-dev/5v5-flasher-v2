@@ -76,7 +76,7 @@ def wait_for_down(host, timeout=60, poll=1, verbose=True):
     return False
 
 
-def wait_for_up(host, timeout=120, poll=2, verbose=True):
+def wait_for_up(host, timeout=120, poll=1, verbose=True):
     """Tunggu sampai host merespon ping lagi (boot selesai)."""
     if verbose:
         _log(f"Menunggu {host} hidup kembali... timeout {timeout}s")
@@ -92,13 +92,13 @@ def wait_for_up(host, timeout=120, poll=2, verbose=True):
     return False
 
 
-def wait_for_port(host, port=23, timeout=90, poll=2, verbose=True):
+def wait_for_port(host, port=23, timeout=90, poll=1, verbose=True):
     """Tunggu sampai port (telnet 23 atau http 80) terbuka."""
     if verbose:
         _log(f"Menunggu port {host}:{port} terbuka... timeout {timeout}s")
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if port_open(host, port, timeout=2):
+        if port_open(host, port, timeout=1):
             if verbose:
                 _log(f"Port {host}:{port} sudah terbuka", "OK")
             return True

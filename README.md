@@ -165,6 +165,10 @@ Ctrl+C kapan saja untuk berhenti (ringkasan tetap dicetak).
 > **Deteksi colok-cabut cepat:** semua host diprobe **paralel** (`.18.1`, `.100.1`, `.18.254`, `.100.254`)
 > dengan timeout 1,5 s dan polling 1 s — satu putaran ±2 s, deteksi modem dicabut ±6 s
 > (sebelumnya 12 s/putaran dan ±26 s).
+>
+> **Menunggu reboot juga tidak lagi pakai `sleep(10)` buta:** setiap titik reboot
+> (upload config, flash, equipmode, set EPON) menunggu **ping hilang** dulu
+> (`wait_for_down`, ~1–2 s), baru polling sampai modem siap. Hemat ±30 s per modem.
 
 ### ⚠️ Penting: web UI MATI selama equip mode
 

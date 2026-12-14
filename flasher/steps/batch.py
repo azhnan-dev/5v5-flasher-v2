@@ -25,7 +25,7 @@ import datetime
 from steps.modem_http import (detect_modem, login_host, get_device_info, short_serial,
                               download_config, upload_xml_auto, upload_firmware,
                               get_upport_mode, DEFAULT_HOSTS)
-from steps.wait_reboot import wait_for_up, wait_for_port, port_open
+from steps.wait_reboot import wait_for_up, wait_for_down, wait_for_port, port_open
 from steps.telnet_client import run_sequence
 from steps import ui
 
@@ -157,7 +157,22 @@ def wait_for_removal(hosts=None, stable=3, poll=1, quiet=False):
         time.sleep(poll)
 
 
-def login_wait(host, timeout=180, poll=5, quiet=False):
+def _wait_reboot_start(host, timeout=15):
+    """
+    Tunggu modem benar-benar mulai reboot (ping hilang), lalu lanjut.
+
+    Dulu kode memakai `time.sleep(10)` buta di setiap titik reboot. Kalau
+    reboot-nya cepat, 10 detik itu terbuang; kalau lambat, tetap harus nunggu.
+    Ping-down terdeteksi ~1-2 detik, jadi lebih cepat sekaligus lebih aman
+    (tidak lanjut sebelum modem sempat reboot).
+    """
+    try:
+        wait_for_down(host, timeout=timeout, poll=1, verbose=False)
+    except Exception:
+        pass
+
+
+def login_wait(host, timeout=180, poll=1, quiet=False):
     """Coba login berulang sampai berhasil (modem kadang belum siap setelah reboot)."""
     t0 = time.time()
     while True:
@@ -424,7 +439,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "upload config gagal"
             return res
         log("Config terupload, modem reboot ...", "OK")
-        time.sleep(10)
+        _wait_reboot_start(host)
         with ui.Spinner("Menunggu modem hidup kembali"):
             host2 = wait_for_modem(timeout=240, quiet=True)
         if not host2:
@@ -454,7 +469,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "firmware ditolak web"
             return res
         log("Firmware diterima web. Menunggu telnet aktif ...", "OK")
-        time.sleep(5)
+        _wait_reboot_start(host)
         with ui.Spinner("Menunggu telnet aktif (port 23)"):
             wait_for_up(host, timeout=180, verbose=False)
             host2 = wait_for_telnet(hosts=[host], timeout=180, quiet=True)
@@ -503,7 +518,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "equipmode gagal"
             return res
         log("EquipMode selesai. Modem reboot ...", "OK")
-        time.sleep(10)
+        _wait_reboot_start(host)
         # PENTING: selama equip mode, WEB UI MATI (cuma telnet yang hidup).
         # Menunggu port 80 di sini = menunggu selamanya (bug lama: batch stuck di step 6).
         with ui.Spinner("Menunggu modem kembali (via telnet)"):
@@ -519,11 +534,13 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     with ui.Spinner("set upport mode 2 (EPON)"):
         oke, r3 = set_upport_telnet(host, mode=2, teardown=True)
     if not oke:
-        log("Set EPON via telnet gagal - cek respons di atas.", "ERR")
-        res["status"], res["note"] = "failed", "set upport mode gagal (telnet)"
+        # r3 berisi perintah yang dicoba + balasan firmware (bukan "cek respons di atas")
+        why = str(r3).strip()
+        log(f"Set EPON via telnet gagal: {why[:400]}", "ERR")
+        res["status"], res["note"] = "failed", f"set upport mode gagal (telnet): {why[:160]}"
         return res
     log("Perintah EPON dikirim. Modem reboot ...", "OK")
-    time.sleep(10)
+    _wait_reboot_start(host)
     with ui.Spinner("Menunggu modem kembali (via telnet)"):
         host2 = wait_for_telnet(hosts=[host], timeout=300, quiet=True)
     if not host2:
