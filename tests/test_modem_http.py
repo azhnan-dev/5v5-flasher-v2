@@ -220,3 +220,29 @@ def test_login_host_100_254_pakai_telecomadmin_dulu(monkeypatch):
     ok, _ = mh.login_host("192.168.100.254", verbose=False)
     assert ok is True
     assert urut[0] == ("telecomadmin", "admintelecom")
+
+
+def test_detect_modem_paralel_jaga_urutan_dan_lewati_host_mati(monkeypatch):
+    class FakeResp:
+        status = 200
+
+        def read(self, n=0):
+            return b"ok"
+
+    class FakeConn:
+        def __init__(self, host, timeout=0):
+            self.host = host
+
+        def request(self, *a, **k):
+            pass
+
+        def getresponse(self):
+            if self.host == "dead":
+                raise ConnectionError("down")
+            return FakeResp()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mh.http.client, "HTTPConnection", FakeConn)
+    assert mh.detect_modem(["b", "dead", "a"], verbose=False) == ["b", "a"]

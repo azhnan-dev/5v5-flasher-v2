@@ -162,6 +162,10 @@ tunggu modem terpasang
 
 Ctrl+C kapan saja untuk berhenti (ringkasan tetap dicetak).
 
+> **Deteksi colok-cabut cepat:** semua host diprobe **paralel** (`.18.1`, `.100.1`, `.18.254`, `.100.254`)
+> dengan timeout 1,5 s dan polling 1 s — satu putaran ±2 s, deteksi modem dicabut ±6 s
+> (sebelumnya 12 s/putaran dan ±26 s).
+
 ### ⚠️ Penting: web UI MATI selama equip mode
 
 Setelah `EquipMode.sh on`, modem **sengaja mematikan web UI (port 80)** —

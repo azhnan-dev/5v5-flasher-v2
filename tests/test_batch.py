@@ -21,7 +21,7 @@ DEVINFO = {
 # --- wait_for_removal -----------------------------------------------------
 
 def test_wait_for_removal_selesai_setelah_stabil(monkeypatch):
-    monkeypatch.setattr(batch, "detect_modem", lambda hosts, verbose=True: [])
+    monkeypatch.setattr(batch, "detect_modem", lambda hosts=None, timeout=None, verbose=True: [])
     monkeypatch.setattr(batch, "time", FakeClock(step=3))
     assert batch.wait_for_removal(hosts=["h"], stable=8, poll=2, quiet=True) is True
 
@@ -29,7 +29,7 @@ def test_wait_for_removal_selesai_setelah_stabil(monkeypatch):
 def test_wait_for_removal_menunggu_modem_baru_hilang(monkeypatch):
     state = {"n": 0}
 
-    def fake_detect(hosts, verbose=True):
+    def fake_detect(hosts=None, timeout=None, verbose=True):
         state["n"] += 1
         return ["h"] if state["n"] <= 2 else []
 
@@ -201,14 +201,14 @@ def test_run_batch_once_menulis_log_csv(monkeypatch, tmp_path):
 # --- wait_for_modem / wait_for_telnet (anti-stuck) ------------------------
 
 def test_wait_for_modem_langsung_kembali_kalau_ada(monkeypatch):
-    monkeypatch.setattr(batch, "detect_modem", lambda hosts, verbose=True: ["192.168.100.1"])
+    monkeypatch.setattr(batch, "detect_modem", lambda hosts=None, timeout=None, verbose=True: ["192.168.100.1"])
     monkeypatch.setattr(batch, "time", FakeClock())
     assert batch.wait_for_modem(hosts=["h"], quiet=True) == "192.168.100.1"
 
 
 def test_wait_for_modem_timeout_tidak_menggantung(monkeypatch):
     """Regresi: dulu `while True` TANPA timeout -> batch stuck selamanya."""
-    monkeypatch.setattr(batch, "detect_modem", lambda hosts, verbose=True: [])
+    monkeypatch.setattr(batch, "detect_modem", lambda hosts=None, timeout=None, verbose=True: [])
     monkeypatch.setattr(batch, "time", FakeClock(step=1))
     assert batch.wait_for_modem(hosts=["h"], poll=1, timeout=5, quiet=True) is None
 

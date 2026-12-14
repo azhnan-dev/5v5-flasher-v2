@@ -7,6 +7,7 @@ import base64
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import http.cookiejar
 import urllib.request
@@ -169,30 +170,46 @@ def _persistent_login(host, username, password, verbose=True):
     return False, "", "none"
 
 
-def detect_modem(hosts=None, timeout=3, verbose=True):
-    """Cek modem hidup di daftar host (default step.md: 192.168.18.1 dan 192.168.100.1)."""
+def _probe_web(host, timeout):
+    """Probe satu host. Return status HTTP (kalau web hidup) atau Exception."""
+    conn = None
+    try:
+        conn = http.client.HTTPConnection(host, timeout=timeout)
+        conn.request("GET", "/", headers={"Host": host})
+        resp = conn.getresponse()
+        status = resp.status
+        resp.read(2048)
+        return status
+    except Exception as e:
+        return e
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+
+
+def detect_modem(hosts=None, timeout=2, verbose=True):
+    """Cek modem hidup di daftar host (probe PARALEL biar tidak nunggu 4x timeout)."""
     if hosts is None:
         hosts = DEFAULT_HOSTS
+    with ThreadPoolExecutor(max_workers=max(1, len(hosts))) as ex:
+        hasil = list(ex.map(lambda h: _probe_web(h, timeout), hosts))
+
     found = []
-    for h in hosts:
-        try:
-            conn = http.client.HTTPConnection(h, timeout=timeout)
-            conn.request("GET", "/", headers={"Host": h})
-            resp = conn.getresponse()
-            body = resp.read(2048)
-            status = resp.status
-            conn.close()
-            # consider 200/302/401 as alive (web UI present)
-            if status in (200, 302, 401, 403):
-                if verbose:
-                    _log(f"Modem terdeteksi di {h} (HTTP {status})", "OK")
-                found.append(h)
-            else:
-                if verbose:
-                    _log(f"{h} HTTP {status}", "WARN")
-        except Exception as e:
+    for h, res in zip(hosts, hasil):
+        if isinstance(res, Exception):
             if verbose:
-                _log(f"{h} tidak merespon: {e}", "WARN")
+                _log(f"{h} tidak merespon: {res}", "WARN")
+            continue
+        # 200/302/401/403 = web UI ada
+        if res in (200, 302, 401, 403):
+            if verbose:
+                _log(f"Modem terdeteksi di {h} (HTTP {res})", "OK")
+            found.append(h)
+        elif verbose:
+            _log(f"{h} HTTP {res}", "WARN")
     return found
 
 

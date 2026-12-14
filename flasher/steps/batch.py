@@ -58,7 +58,7 @@ def log(msg, level="INFO"):
     ui.log(msg, level)
 
 
-def wait_for_modem(hosts=None, poll=3, timeout=None, quiet=False):
+def wait_for_modem(hosts=None, poll=1, timeout=None, quiet=False):
     """
     Tunggu sampai ada modem yang WEB UI-nya hidup (port 80/HTTP). Return host.
 
@@ -71,7 +71,7 @@ def wait_for_modem(hosts=None, poll=3, timeout=None, quiet=False):
     hosts = hosts or DEFAULT_HOSTS
     deadline = None if timeout is None else time.time() + timeout
     while True:
-        found = detect_modem(hosts, verbose=False)
+        found = detect_modem(hosts, timeout=1.5, verbose=False)
         if found:
             return found[0]
         if deadline is not None and time.time() >= deadline:
@@ -82,7 +82,7 @@ def wait_for_modem(hosts=None, poll=3, timeout=None, quiet=False):
         time.sleep(poll)
 
 
-def wait_for_telnet(hosts=None, timeout=300, poll=3, quiet=False):
+def wait_for_telnet(hosts=None, timeout=300, poll=1, quiet=False):
     """
     Tunggu sampai ada modem yang TELNET-nya (port 23) terbuka. Return host / None.
 
@@ -94,7 +94,7 @@ def wait_for_telnet(hosts=None, timeout=300, poll=3, quiet=False):
     deadline = time.time() + timeout
     while True:
         for h in hosts:
-            if port_open(h, 23, timeout=2):
+            if port_open(h, 23, timeout=1):
                 if not quiet:
                     log(f"Telnet {h}:23 terbuka", "OK")
                 return h
@@ -137,12 +137,12 @@ def pick_bin(version, bin_default=None, bin_map=None):
     return bin_default, "default"
 
 
-def wait_for_removal(hosts=None, stable=4, poll=2, quiet=False):
+def wait_for_removal(hosts=None, stable=3, poll=1, quiet=False):
     """Tunggu sampai modem benar-benar DICABUT (semua host mati selama `stable` detik)."""
     hosts = hosts or DEFAULT_HOSTS
     down_since = None
     while True:
-        found = detect_modem(hosts, verbose=False)
+        found = detect_modem(hosts, timeout=1.5, verbose=False)
         if not found:
             if down_since is None:
                 down_since = time.time()
