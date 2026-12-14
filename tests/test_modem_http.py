@@ -201,3 +201,22 @@ def test_get_upport_mode_tanpa_stconfigport(monkeypatch):
 def test_set_upport_mode_http_sudah_dihapus():
     """Set EPON wajib lewat telnet; jalur web sengaja dihapus."""
     assert not hasattr(mh, "set_upport_mode_http")
+
+
+def test_default_hosts_ikut_ip_254():
+    """Sebagian ONT memakai .254 -> wajib ikut dipantau station mode."""
+    assert "192.168.18.254" in mh.DEFAULT_HOSTS
+    assert "192.168.100.254" in mh.DEFAULT_HOSTS
+
+
+def test_login_host_100_254_pakai_telecomadmin_dulu(monkeypatch):
+    urut = []
+
+    def fake_login(host, user, pwd, verbose=True):
+        urut.append((user, pwd))
+        return True, "sid", "token"
+
+    monkeypatch.setattr(mh, "_persistent_login", fake_login)
+    ok, _ = mh.login_host("192.168.100.254", verbose=False)
+    assert ok is True
+    assert urut[0] == ("telecomadmin", "admintelecom")

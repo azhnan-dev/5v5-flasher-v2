@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from steps.telnet_client import TelnetClient, run_sequence
 from steps.modem_http import (detect_modem, try_login_any_host, upload_xml_auto,
                               login_host, download_config, upload_firmware,
-                              get_device_info)
+                              get_device_info, get_upport_mode, DEFAULT_HOSTS)
 from steps.wait_reboot import wait_reboot, wait_for_up, wait_for_port, ping_once
 from steps.batch import run_batch, pick_bin, set_upport_telnet, read_deviceinfo_telnet, UPPORT_NAMES
 from steps import discovery
@@ -23,7 +23,6 @@ from steps.discovery import (discover, preferred_source_ip,
 from steps import multicast_flash
 from steps import ui
 
-DEFAULT_HOSTS = ["192.168.18.1", "192.168.100.1"]
 
 # ---------------------------------------------------------------------------
 # Lokasi file data (config + firmware).
@@ -159,19 +158,26 @@ def cmd_info(args):
     ok, cookie = login_host(host, verbose=False)
     if ok:
         info = get_device_info(host, cookie) or {}
-        try:
-            mode = get_upport_mode(host, cookie)
-        except Exception as e:
-            log(f"Baca upport mode gagal: {type(e).__name__}", "WARN")
-            mode = None
         for key in ("SerialNumber", "ModelName", "SoftwareVersion", "Mac"):
             log(f"{key:16s}: {info.get(key) or '?'}")
+        # Halaman web modem kadang menutup koneksi sesaat -> ulangi beberapa kali.
+        mode = None
+        for attempt in range(3):
+            try:
+                mode = get_upport_mode(host, cookie)
+            except Exception as e:
+                log(f"Baca upport mode gagal ({type(e).__name__}), ulang ...", "WARN")
+                mode = None
+            if mode is not None:
+                break
+            time.sleep(2)
         if mode is not None:
             log(f"{'UpPort mode':16s}: {UPPORT_NAMES.get(str(mode), '?')} ({mode})", "OK")
             return 0
-        log("Mode belum terbaca via web - coba telnet ...", "WARN")
+        log("Mode belum terbaca via web - coba lewat telnet ...", "WARN")
+    else:
+        log("Login web gagal - baca lewat telnet `display deviceinfo`.", "WARN")
 
-    log("Login web gagal/tidak lengkap - baca lewat telnet `display deviceinfo`.", "WARN")
     di = read_deviceinfo_telnet(host)
     if not di:
         log("Telnet juga tidak bisa membaca deviceinfo. Cek kabel & IP laptop.", "ERR")

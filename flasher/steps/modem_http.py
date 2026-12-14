@@ -29,6 +29,12 @@ CREDENTIALS = [
     ("Support", "theworldinyourhand", "192.168.100.1"),  # ONT ex-Telkom
 ]
 
+# IP LAN yang umum dipakai ONT Huawei. Sebagian unit (mis. IndiHome) memakai
+# .254, bukan .1 - dulu tool cuma memantau .1 sehingga "menunggu modem
+# terpasang" terus padahal modem ada di 192.168.18.254.
+DEFAULT_HOSTS = ["192.168.18.1", "192.168.100.1",
+                 "192.168.18.254", "192.168.100.254"]
+
 DEFAULT_TIMEOUT = 10
 
 
@@ -166,7 +172,7 @@ def _persistent_login(host, username, password, verbose=True):
 def detect_modem(hosts=None, timeout=3, verbose=True):
     """Cek modem hidup di daftar host (default step.md: 192.168.18.1 dan 192.168.100.1)."""
     if hosts is None:
-        hosts = ["192.168.18.1", "192.168.100.1"]
+        hosts = DEFAULT_HOSTS
     found = []
     for h in hosts:
         try:
@@ -193,7 +199,7 @@ def detect_modem(hosts=None, timeout=3, verbose=True):
 def try_login_any_host(hosts=None, credentials=None, verbose=True):
     """Coba semua kombinasi host+credential, return (host, user, cookie) pertama yang sukses."""
     if hosts is None:
-        hosts = ["192.168.18.1", "192.168.100.1"]
+        hosts = DEFAULT_HOSTS
     if credentials is None:
         credentials = [("Epadmin", "adminEp"), ("telecomadmin", "admintelecom"),
                        ("Support", "theworldinyourhand"), ("admin", "admin"), ("root", "admin")]
@@ -523,7 +529,7 @@ def login_host(host, verbose=True):
     """
     creds = [("Epadmin", "adminEp"), ("telecomadmin", "admintelecom"),
              ("Support", "theworldinyourhand")]
-    if host == "192.168.100.1":
+    if host.startswith("192.168.100."):
         creds = [("telecomadmin", "admintelecom"), ("Epadmin", "adminEp"),
                  ("Support", "theworldinyourhand")]
     for user, pwd in creds:
@@ -538,7 +544,7 @@ def login_host(host, verbose=True):
 def upload_xml_auto(xml_path, hosts=None, verbose=True):
     """High-level: auto detect host+login lalu upload config XML."""
     if hosts is None:
-        hosts = ["192.168.18.1", "192.168.100.1"]
+        hosts = DEFAULT_HOSTS
     res = try_login_any_host(hosts, verbose=verbose)
     if not res:
         if verbose:

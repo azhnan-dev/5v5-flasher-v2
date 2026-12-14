@@ -24,12 +24,11 @@ import datetime
 
 from steps.modem_http import (detect_modem, login_host, get_device_info, short_serial,
                               download_config, upload_xml_auto, upload_firmware,
-                              get_upport_mode)
+                              get_upport_mode, DEFAULT_HOSTS)
 from steps.wait_reboot import wait_for_up, wait_for_port, port_open
 from steps.telnet_client import run_sequence
 from steps import ui
 
-DEFAULT_HOSTS = ["192.168.18.1", "192.168.100.1"]
 
 # urutan perintah telnet (persis seperti .bat asli)
 SEQ_EQUIPMODE_1 = ["su", "shell", "EquipMode.sh on", "exit", "quit", "quit"]

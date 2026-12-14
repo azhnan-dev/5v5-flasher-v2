@@ -91,7 +91,7 @@ python3 flasher.py --host 192.168.100.1 aio
 
 ```
 python3 flasher.py --help
-python3 flasher.py detect                          # cari modem di 192.168.18.1 / 192.168.100.1
+python3 flasher.py detect                          # cari modem di .18.1 / .100.1 / .18.254 / .100.254
 python3 flasher.py info [--host IP]                # SN/MAC/firmware + UpPort mode (web, fallback telnet)
 python3 flasher.py backup [--out file.bin] [--host IP]   # download config (aman)
 python3 flasher.py upload-xml <file.xml> [--host IP]
@@ -184,7 +184,7 @@ python3 flasher.py batch | tee log.txt # otomatis polos saat dipipe
 ## Penjelasan Tiap Step
 
 ### 1. detect
-Ping + GET `/` ke `192.168.18.1` dan `192.168.100.1`, lalu coba login probe dengan `Epadmin/adminEp` dan `telecomadmin/admintelecom`.
+Ping + GET `/` ke `192.168.18.1`, `192.168.100.1`, `192.168.18.254`, `192.168.100.254` (sebagian ONT memakai `.254`), lalu coba login probe dengan `Epadmin/adminEp` dan `telecomadmin/admintelecom`.
 
 ### 1a. info
 Tampilkan `SerialNumber`, `ModelName`, `SoftwareVersion`, `Mac`, dan **UpPort mode** (1=GPON, 2=EPON, 3=LAN, 4=XPON, 8=WIFI).
