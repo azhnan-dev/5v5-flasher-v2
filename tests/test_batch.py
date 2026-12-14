@@ -612,3 +612,69 @@ def test_equipmode_dilewati_dengan_alasan_yang_benar(monkeypatch, tmp_path):
 
     assert "equipmode dilewati" in res["note"]
     assert "EquipMode.sh on" in res["note"]
+
+
+# --- verifikasi via telnet (`display deviceinfo`) ------------------------
+
+DEVINFO_TELNET = (
+    "display deviceinfo\r\n"
+    "*************** device information ***************\r\n"
+    "ModelName        = EG8145V5\r\n"
+    "Description      = EchoLife EG8145V5 EPON Terminal\r\n"
+    "UpTime           = 3352 seconds\r\n"
+    "UpPort mode      = 2\r\n"
+    "HardwareInfo     = EPON 4*GE + 2.4G/5G Wi-Fi\r\n"
+    "*************************************************\r\n"
+    "success!\r\nSU_WAP>"
+)
+
+
+def test_read_deviceinfo_telnet_parse(monkeypatch):
+    monkeypatch.setattr(batch, "run_sequence", lambda *a, **k: (
+        True, {"display deviceinfo": (True, DEVINFO_TELNET)}))
+
+    di = batch.read_deviceinfo_telnet("h")
+    assert di["ModelName"] == "EG8145V5"
+    assert di["UpPort mode"] == "2"
+    assert batch.UPPORT_NAMES[di["UpPort mode"]] == "EPON"
+
+
+def test_read_deviceinfo_telnet_none_kalau_tidak_ada_balasan(monkeypatch):
+    monkeypatch.setattr(batch, "run_sequence", lambda *a, **k: (False, "timed out"))
+    assert batch.read_deviceinfo_telnet("h") is None
+
+
+def _web_gagal_di_verifikasi(monkeypatch, calls):
+    """login web sukses di awal, tapi gagal saat verifikasi (timeout=120)."""
+    _full_fakes(monkeypatch, calls)
+    monkeypatch.setattr(batch, "login_wait",
+                        lambda host, timeout=180, quiet=False:
+                        (False, "") if timeout == 120 else (True, "cookie"))
+
+
+def test_verifikasi_fallback_telnet_saat_web_login_gagal(monkeypatch, tmp_path):
+    calls = {}
+    _web_gagal_di_verifikasi(monkeypatch, calls)
+    monkeypatch.setattr(batch, "read_deviceinfo_telnet",
+                        lambda host: {"ModelName": "EG8145V5", "UpPort mode": "2"})
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert res["status"] == "ok", res
+    assert res["upport_mode"] == "2"
+    assert "telnet" in res["note"]
+
+
+def test_verifikasi_telnet_mode_bukan_epon_jadi_warning(monkeypatch, tmp_path):
+    calls = {}
+    _web_gagal_di_verifikasi(monkeypatch, calls)
+    monkeypatch.setattr(batch, "read_deviceinfo_telnet",
+                        lambda host: {"UpPort mode": "1"})
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert res["status"] == "warning"
+    assert res["upport_mode"] == "1"
+    assert "bukan 2" in res["note"]

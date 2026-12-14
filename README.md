@@ -59,6 +59,7 @@ Atau cukup **dobel-klik `flasher\flash.bat`**.
 | Fitur | Perintah |
 |---|---|
 | Deteksi modem + tes login | `detect` |
+| Cek identitas + mode (web → fallback telnet) | `info` |
 | Backup config asli modem | `backup` |
 | Upload config default (`.xml`) | `upload-xml` |
 | Flash firmware (`.bin`) via web UI | `flash-web` |

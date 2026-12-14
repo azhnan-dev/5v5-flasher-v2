@@ -266,6 +266,42 @@ def _seq_output(result, command):
     return str(result)
 
 
+# Nama mode upstream menurut halaman/CLI Huawei.
+UPPORT_NAMES = {"1": "GPON", "2": "EPON", "3": "LAN", "4": "XPON", "8": "WIFI"}
+
+
+def _parse_kv(text):
+    """Parse baris 'Key = Value' (format `display deviceinfo`) jadi dict."""
+    info = {}
+    for line in str(text).replace("\r", "\n").split("\n"):
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key, val = key.strip(), val.strip()
+        if key:
+            info[key] = val
+    return info
+
+
+def read_deviceinfo_telnet(host, user="root", password="admin"):
+    """
+    Baca identitas & mode upstream lewat telnet (`display deviceinfo`).
+
+    Berguna saat web UI mati atau kredensial web bukan default (mis. ONT
+    IndiHome ber-password khusus): perintah ini tetap memberi ModelName,
+    Description, dan **UpPort mode** (1=GPON, 2=EPON, 3=LAN, 4=XPON, 8=WIFI).
+
+    Return dict (mis. {'ModelName': 'EG8145V5', 'UpPort mode': '2', ...})
+    atau None kalau telnet tidak bisa membaca apa pun.
+    """
+    ok, res = run_sequence(host, user, password,
+                           ["su", "display deviceinfo", "quit"],
+                           verbose=False, retries=2)
+    out = _seq_output(res, "display deviceinfo")
+    info = _parse_kv(out) if out.strip() else {}
+    return info or None
+
+
 def set_upport_telnet(host, mode=2, upportid="0x102001", teardown=True,
                       user="root", password="admin"):
     """
@@ -517,18 +553,31 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             # Koneksi web bisa putus sesaat setelah reboot; jangan matikan batch.
             log(f"Baca upport mode gagal: {type(e).__name__}", "WARN")
             mode = None
-        res["upport_mode"] = mode or "?"
-        if mode == "2":
-            res["status"], res["note"] = "ok", prefix + "EPON aktif (mode=2)"
-        else:
-            res["status"], res["note"] = "warning", prefix + f"upport mode={mode} (bukan 2)"
-        if bin_use and res["software"] and res["software_final"] \
-                and res["software"] == res["software_final"]:
-            res["note"] += " | PERHATIAN: versi firmware tidak berubah"
-            log(f"Versi firmware TIDAK berubah (tetap {res['software_final']}) - "
-                f"flash sepertinya tidak berefek.", "WARN")
     else:
-        res["status"], res["note"] = "warning", prefix + "verifikasi gagal (web tidak hidup)"
+        mode = None
+
+    if mode is None:
+        # Web mati / kredensial web bukan default -> verifikasi lewat telnet.
+        di = read_deviceinfo_telnet(host) or {}
+        tm = str(di.get("UpPort mode") or di.get("UpPort Mode") or "").strip()
+        if tm:
+            mode = tm
+            log(f"Verifikasi via telnet: UpPort mode={tm} "
+                f"({UPPORT_NAMES.get(tm, '?')})", "OK")
+
+    res["upport_mode"] = mode or "?"
+    if mode == "2":
+        via = "verifikasi telnet" if not ok else "mode=2"
+        res["status"], res["note"] = "ok", prefix + f"EPON aktif ({via})"
+    elif mode:
+        res["status"], res["note"] = "warning", prefix + f"upport mode={mode} (bukan 2)"
+    else:
+        res["status"], res["note"] = "warning", prefix + "verifikasi gagal (web & telnet)"
+    if ok and bin_use and res["software"] and res["software_final"] \
+            and res["software"] == res["software_final"]:
+        res["note"] += " | PERHATIAN: versi firmware tidak berubah"
+        log(f"Versi firmware TIDAK berubah (tetap {res['software_final']}) - "
+            f"flash sepertinya tidak berefek.", "WARN")
     res["host"] = host
     return res
 

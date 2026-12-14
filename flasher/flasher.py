@@ -15,7 +15,7 @@ from steps.modem_http import (detect_modem, try_login_any_host, upload_xml_auto,
                               login_host, download_config, upload_firmware,
                               get_device_info)
 from steps.wait_reboot import wait_reboot, wait_for_up, wait_for_port, ping_once
-from steps.batch import run_batch, pick_bin, set_upport_telnet
+from steps.batch import run_batch, pick_bin, set_upport_telnet, read_deviceinfo_telnet, UPPORT_NAMES
 from steps import discovery
 from steps.discovery import (discover, preferred_source_ip,
                              DEFAULT_MULTICAST_IP, DEFAULT_PORT,
@@ -151,6 +151,38 @@ def _resolve_host(host, verbose=False):
         if verbose:
             log(f"Auto host -> {host}")
     return host
+
+
+def cmd_info(args):
+    """Tampilkan identitas + mode upstream modem; web dulu, fallback telnet."""
+    host = _resolve_host(args.host, verbose=True)
+    ok, cookie = login_host(host, verbose=False)
+    if ok:
+        info = get_device_info(host, cookie) or {}
+        try:
+            mode = get_upport_mode(host, cookie)
+        except Exception as e:
+            log(f"Baca upport mode gagal: {type(e).__name__}", "WARN")
+            mode = None
+        for key in ("SerialNumber", "ModelName", "SoftwareVersion", "Mac"):
+            log(f"{key:16s}: {info.get(key) or '?'}")
+        if mode is not None:
+            log(f"{'UpPort mode':16s}: {UPPORT_NAMES.get(str(mode), '?')} ({mode})", "OK")
+            return 0
+        log("Mode belum terbaca via web - coba telnet ...", "WARN")
+
+    log("Login web gagal/tidak lengkap - baca lewat telnet `display deviceinfo`.", "WARN")
+    di = read_deviceinfo_telnet(host)
+    if not di:
+        log("Telnet juga tidak bisa membaca deviceinfo. Cek kabel & IP laptop.", "ERR")
+        return 1
+    for key in ("ModelName", "Description", "UpPort mode", "UpTime"):
+        if di.get(key):
+            log(f"{key:16s}: {di[key]}")
+    mode = str(di.get("UpPort mode") or di.get("UpPort Mode") or "").strip()
+    if mode:
+        log(f"{'Mode':16s}: {UPPORT_NAMES.get(mode, '?')} ({mode})", "OK")
+    return 0
 
 
 def cmd_backup(args):
@@ -458,6 +490,8 @@ def build_parser():
     s.set_defaults(func=cmd_flash_mcast)
     s = sub.add_parser("detect", help="Deteksi modem di jaringan")
     s.set_defaults(func=cmd_detect)
+    s = sub.add_parser("info", help="Info modem: SN/MAC/firmware + UpPort mode (web, fallback telnet)")
+    s.set_defaults(func=cmd_info)
     s = sub.add_parser("upload-xml", help="Upload file config XML ke modem (menggantikan upload manual)")
     s.add_argument("xml", help="path ke file .xml (default: cari otomatis di folder flasher/)")
     s.set_defaults(func=cmd_upload_xml)
@@ -526,7 +560,7 @@ def main():
             idx = argv.index("--host")
             if idx+1 < len(argv):
                 val = argv[idx+1]
-                if val not in ["detect","upload-xml","wait-reboot","equipmode","epon","aio","full","flash","backup","flash-web","upport-web","reboot","batch"]:
+                if val not in ["detect","info","upload-xml","wait-reboot","equipmode","epon","aio","full","flash","backup","flash-web","upport-web","reboot","batch"]:
                     args.host = val
     if plain:
         ui.set_plain(True)

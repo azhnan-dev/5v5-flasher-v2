@@ -92,6 +92,7 @@ python3 flasher.py --host 192.168.100.1 aio
 ```
 python3 flasher.py --help
 python3 flasher.py detect                          # cari modem di 192.168.18.1 / 192.168.100.1
+python3 flasher.py info [--host IP]                # SN/MAC/firmware + UpPort mode (web, fallback telnet)
 python3 flasher.py backup [--out file.bin] [--host IP]   # download config (aman)
 python3 flasher.py upload-xml <file.xml> [--host IP]
 python3 flasher.py wait-reboot [--host IP]
@@ -184,6 +185,10 @@ python3 flasher.py batch | tee log.txt # otomatis polos saat dipipe
 
 ### 1. detect
 Ping + GET `/` ke `192.168.18.1` dan `192.168.100.1`, lalu coba login probe dengan `Epadmin/adminEp` dan `telecomadmin/admintelecom`.
+
+### 1a. info
+Tampilkan `SerialNumber`, `ModelName`, `SoftwareVersion`, `Mac`, dan **UpPort mode** (1=GPON, 2=EPON, 3=LAN, 4=XPON, 8=WIFI).
+Kalau login web gagal (mis. ONT IndiHome ber-password custom), otomatis fallback ke telnet: `su` → `display deviceinfo` → parse baris `Key = Value`. Dari situ `ModelName` + `UpPort mode` tetap terbaca tanpa web. Verifikasi di akhir `batch` juga memakai jalur ini.
 
 ### 1b. backup
 Login, ambil `onttoken` dari halaman config, lalu POST ke `cfgfiledown.cgi`. Hasilnya file `hw_ctree.xml` (config berjalan) disimpan ke folder `backup/`. Aman & read-only — sebaiknya lakukan sebelum langkah apa pun yang mengubah modem.
