@@ -582,10 +582,15 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
         log(f"Equipmode tidak bisa dijalankan: `{cmd}` -> {why}", "WARN")
         log("Lewati equipmode, lanjut ke set EPON (telnet).", "WARN")
         res["note"] = f"equipmode dilewati ({cmd} ditolak firmware)"
+    elif not (ok1 or ok2):
+        # Perintah tidak menjawab seperti biasa (timeout), tapi juga tidak menolak.
+        # Equipmode TIDAK wajib untuk set EPON -> jangan buang modem karenanya.
+        log("Equipmode tidak terkonfirmasi (timeout) - tetap lanjut ke set EPON.", "WARN")
+        res["note"] = "equipmode tidak terkonfirmasi (dilewati)"
+        with ui.Spinner("Menunggu modem siap"):
+            host2 = wait_for_link(hosts=[host], timeout=180, quiet=True) or host
+        host = host2
     else:
-        if not (ok1 or ok2):
-            res["status"], res["note"] = "failed", "equipmode gagal"
-            return res
         log("EquipMode selesai. Modem reboot ...", "OK")
         _wait_reboot_start(host)
         # PENTING: selama equip mode, WEB UI MATI (cuma telnet yang hidup).

@@ -795,3 +795,25 @@ def test_wait_for_link_timeout(monkeypatch):
     monkeypatch.setattr(batch, "port_open", lambda h, p, timeout=1: False)
     monkeypatch.setattr(batch, "time", FakeClock(step=1))
     assert batch.wait_for_link(hosts=["h"], timeout=5, quiet=True) is None
+
+
+# --- equipmode best-effort: timeout tidak boleh menggagalkan modem ------
+
+def test_equipmode_timeout_tetap_lanjut_set_epon(monkeypatch, tmp_path):
+    """Regresi HWTC8F93CAB5: equipmode timeout dulu -> failed, EPON tak pernah dicoba."""
+    calls = {}
+
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        if any(c.startswith("EquipMode") or "restorehwmode" in c for c in commands):
+            return False, {c: (False, "timeout, prompt tidak balik") for c in commands}
+        return True, {c: (True, "success!") for c in commands}
+
+    _full_fakes(monkeypatch, calls)
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert res["status"] == "ok", res
+    assert res["upport_mode"] == "2"
+    assert "tidak terkonfirmasi" in res["note"]
