@@ -21,11 +21,13 @@ import re
 import csv
 import time
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 
 from steps.modem_http import (detect_modem, login_host, get_device_info, short_serial,
                               download_config, upload_xml_auto, upload_firmware,
                               get_upport_mode, set_upport_mode_http, DEFAULT_HOSTS)
-from steps.wait_reboot import wait_for_up, wait_for_down, wait_for_port, port_open
+from steps.wait_reboot import (wait_for_up, wait_for_down, wait_for_port,
+                               port_open, ping_once)
 from steps.telnet_client import run_sequence
 from steps import ui
 
@@ -135,6 +137,31 @@ def pick_bin(version, bin_default=None, bin_map=None):
         if fam:
             return bin_default, f"tidak ada file untuk {fam}, pakai default"
     return bin_default, "default"
+
+
+def wait_for_link(hosts=None, timeout=240, poll=1, quiet=False):
+    """
+    Tunggu host mana pun yang "hidup" (ping balik ATAU port 80 terbuka).
+
+    Lebih cepat daripada `wait_for_modem()` yang menunggu HTTP 200: di ONT,
+    link/ping biasanya sudah hidup beberapa detik sebelum web UI benar-benar
+    siap menjawab. Aman karena sesudah ini pemanggil selalu `login_wait()`
+    yang mengulang sampai modenya benar-benar bisa login.
+    """
+    hosts = hosts or DEFAULT_HOSTS
+    deadline = time.time() + timeout
+    while True:
+        with ThreadPoolExecutor(max_workers=max(1, len(hosts))) as ex:
+            hasil = list(ex.map(lambda h: ping_once(h, timeout=1) or port_open(h, 80, timeout=1),
+                                hosts))
+        for h, up in zip(hosts, hasil):
+            if up:
+                return h
+        if time.time() >= deadline:
+            if not quiet:
+                log(f"Tidak ada modem hidup setelah {timeout}s (dicoba: {', '.join(hosts)})", "WARN")
+            return None
+        time.sleep(poll)
 
 
 def wait_for_removal(hosts=None, stable=3, poll=1, quiet=False):
@@ -478,7 +505,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
         log("Config terupload, modem reboot ...", "OK")
         _wait_reboot_start(host)
         with ui.Spinner("Menunggu modem hidup kembali"):
-            host2 = wait_for_modem(timeout=240, quiet=True)
+            host2 = wait_for_link(timeout=240, quiet=True)
         if not host2:
             res["status"], res["note"] = "failed", "modem tidak kembali setelah upload config (timeout 240s)"
             return res
@@ -596,7 +623,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     prev_note = res.get("note", "")
     prefix = f"{prev_note} | " if prev_note else ""
     with ui.Spinner("Verifikasi (menunggu web UI hidup)"):
-        host2 = wait_for_modem(hosts=[host], timeout=240, quiet=True)
+        host2 = wait_for_link(hosts=[host], timeout=240, quiet=True)
         if host2:
             host = host2
             ok, cookie = login_wait(host, timeout=120, quiet=True)

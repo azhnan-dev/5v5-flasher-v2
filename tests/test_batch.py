@@ -130,6 +130,8 @@ def test_process_one_firmware_ditolak(monkeypatch, tmp_path):
                         lambda hosts=None, poll=3, timeout=None, quiet=False: "192.168.100.1")
     monkeypatch.setattr(batch, "upload_firmware", lambda *a, **k: (False, "ditolak"))
     monkeypatch.setattr(batch, "wait_for_down", lambda *a, **k: True)
+    monkeypatch.setattr(batch, "wait_for_link",
+                        lambda hosts=None, timeout=None, poll=1, quiet=False: "192.168.100.1")
     monkeypatch.setattr(batch, "time", NoSleepTime())
 
     res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
@@ -301,6 +303,12 @@ def _full_fakes(monkeypatch, calls, mode="2", software="V5R022C10S167"):
         return "192.168.100.1"
 
     monkeypatch.setattr(batch, "wait_for_modem", fake_wait_modem)
+
+    def fake_link(hosts=None, timeout=None, poll=1, quiet=False):
+        calls["link"] = calls.get("link", 0) + 1
+        return (hosts or ["192.168.100.1"])[0]
+
+    monkeypatch.setattr(batch, "wait_for_link", fake_link)
     monkeypatch.setattr(batch, "wait_for_telnet", fake_wait_telnet)
 
 
@@ -764,3 +772,26 @@ def test_fallback_web_login_gagal_jadi_gagal(monkeypatch):
     ok, detail = batch.set_upport_with_fallback("h", mode=2)
     assert ok is False
     assert "login gagal" in detail
+
+
+# --- wait_for_link: pakai sinyal paling awal (ping / port 80) ------------
+
+def test_wait_for_link_langsung_kembali_kalau_ping_hidup(monkeypatch):
+    monkeypatch.setattr(batch, "ping_once", lambda h, timeout=1: h == "192.168.100.1")
+    monkeypatch.setattr(batch, "port_open", lambda h, p, timeout=1: False)
+    monkeypatch.setattr(batch, "time", FakeClock())
+    assert batch.wait_for_link(hosts=["192.168.18.1", "192.168.100.1"], quiet=True) == "192.168.100.1"
+
+
+def test_wait_for_link_pakai_port_80_kalau_ping_diblok(monkeypatch):
+    monkeypatch.setattr(batch, "ping_once", lambda h, timeout=1: False)
+    monkeypatch.setattr(batch, "port_open", lambda h, p, timeout=1: h == "192.168.18.254")
+    monkeypatch.setattr(batch, "time", FakeClock())
+    assert batch.wait_for_link(hosts=["192.168.18.254"], quiet=True) == "192.168.18.254"
+
+
+def test_wait_for_link_timeout(monkeypatch):
+    monkeypatch.setattr(batch, "ping_once", lambda h, timeout=1: False)
+    monkeypatch.setattr(batch, "port_open", lambda h, p, timeout=1: False)
+    monkeypatch.setattr(batch, "time", FakeClock(step=1))
+    assert batch.wait_for_link(hosts=["h"], timeout=5, quiet=True) is None
