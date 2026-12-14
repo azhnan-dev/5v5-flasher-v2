@@ -392,3 +392,223 @@ def test_process_one_gagal_kalau_modem_tidak_kembali_setelah_equipmode(monkeypat
     assert res["status"] == "failed"
     assert "equipmode" in res["note"]
 
+
+
+# --- regresi: `set upport` beda-beda antar firmware ----------------------
+
+def test_telnet_rejected_kenali_command_is_not_right():
+    """Firmware lapangan membalas 'ERROR::Command is not right' - dulu lolos deteksi."""
+    assert batch._telnet_rejected("ERROR::Command is not right")
+    assert batch._telnet_rejected("Task error: command is not right")
+    assert batch._telnet_rejected("ERROR::Command is not existed")
+    assert not batch._telnet_rejected("success!")
+
+
+def test_set_upport_telnet_fallback_ke_bentuk_polos(monkeypatch):
+    """`... upportid ...` ditolak -> otomatis coba `set upport mode 2` polos."""
+    seen = []
+
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        cmd = commands[-1]
+        seen.append(cmd)
+        if cmd == "set upport mode 2 upportid 0x102001":
+            return True, {cmd: (True, "ERROR::Command is not right")}
+        return True, {cmd: (True, "success!\r\nSU_WAP>")}
+
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+    ok, out = batch.set_upport_telnet("h", mode=2, teardown=False)
+
+    assert ok is True
+    assert seen == ["set upport mode 2 upportid 0x102001", "set upport mode 2"]
+    assert "success" in out
+
+
+def test_set_upport_telnet_langsung_sukses_tanpa_fallback(monkeypatch):
+    seen = []
+
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        seen.extend(commands)
+        return True, {commands[-1]: (True, "success!")}
+
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+    ok, _ = batch.set_upport_telnet("h", mode=2, teardown=True)
+
+    assert ok is True
+    assert seen.count("set upport mode 2 upportid 0x102001") == 1
+    assert "set upport mode 2" not in seen        # varian polos tidak dicoba
+    assert "EquipMode.sh off" in seen             # perintah penutup tetap jalan
+
+
+def test_set_upport_telnet_sukses_walau_perintah_penutup_gagal(monkeypatch):
+    """Reboot/exit memutus koneksi -> dulu `oke=False` dan memaksa fallback web."""
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        if commands[-1].startswith("set upport"):
+            return True, {commands[-1]: (True, "success!\r\nSU_WAP>")}
+        return False, "koneksi putus (normal)"
+
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+    ok, _ = batch.set_upport_telnet("h", mode=2, teardown=True)
+    assert ok is True
+
+
+def test_set_upport_telnet_gagal_semua_varian(monkeypatch):
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        return True, {commands[-1]: (True, "ERROR::Command is not right")}
+
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+    ok, out = batch.set_upport_telnet("h", mode=2, teardown=True)
+
+    assert ok is False
+    assert "set upport mode 2" in out
+
+
+# --- regresi: koneksi HTTP modem putus sesaat ----------------------------
+
+def test_read_info_ulang_kalau_koneksi_modem_putus(monkeypatch):
+    """RemoteDisconnected sesaat tidak boleh mematikan station mode."""
+    state = {"n": 0}
+
+    def flaky(host, cookie):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise ConnectionError("Remote end closed connection without response")
+        return dict(DEVINFO)
+
+    monkeypatch.setattr(batch, "get_device_info", flaky)
+    monkeypatch.setattr(batch, "time", NoSleepTime())
+
+    info = batch._read_info("h", "cookie")
+    assert info["SerialNumber"] == DEVINFO["SerialNumber"]
+    assert state["n"] == 2
+
+
+def test_read_info_tetap_lanjut_kalau_semua_percobaan_gagal(monkeypatch):
+    def selalu_gagal(host, cookie):
+        raise ConnectionError("mati")
+
+    monkeypatch.setattr(batch, "get_device_info", selalu_gagal)
+    monkeypatch.setattr(batch, "time", NoSleepTime())
+
+    assert batch._read_info("h", "cookie") == {}
+
+
+# --- regresi: station mode tidak boleh mati karena satu error -------------
+
+def test_run_batch_tetap_hidup_kalau_process_one_error(monkeypatch, tmp_path):
+    """Satu modem error tak terduga -> dicatat gagal, loop station tetap jalan."""
+    monkeypatch.setattr(batch, "wait_for_modem", lambda hosts=None, poll=3: "192.168.100.1")
+    monkeypatch.setattr(batch, "login_wait",
+                        lambda host, timeout=180, quiet=False: (True, "cookie"))
+    monkeypatch.setattr(batch, "get_device_info", lambda host, cookie: dict(DEVINFO))
+
+    def meledak(*a, **k):
+        raise ConnectionError("Remote end closed connection without response")
+
+    monkeypatch.setattr(batch, "process_one", meledak)
+
+    rc = batch.run_batch(xml=None, bin_path=None, backup_root=str(tmp_path),
+                         once=True, quiet=True)
+
+    assert rc == 0
+    rows = (tmp_path / "batch_log.csv").read_text(encoding="utf-8").splitlines()
+    assert "failed" in rows[-1]
+    assert "ConnectionError" in rows[-1]
+
+
+def test_process_one_tetap_selesai_kalau_baca_upport_mode_error(monkeypatch, tmp_path):
+    """Gangguan HTTP saat verifikasi = warning, bukan crash."""
+    calls = {}
+    _full_fakes(monkeypatch, calls)
+
+    def meledak(host, cookie):
+        raise ConnectionError("mati")
+
+    monkeypatch.setattr(batch, "get_upport_mode", meledak)
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert res["status"] == "warning"
+    assert res["upport_mode"] == "?"
+
+
+# --- set EPON hanya lewat telnet (jalur web dihapus) ---------------------
+
+def test_process_one_set_epon_gagal_tanpa_fallback_web(monkeypatch, tmp_path):
+    """Kalau telnet menolak, langkah EPON gagal - tidak boleh coba web lagi."""
+    calls = {}
+    _full_fakes(monkeypatch, calls)
+    monkeypatch.setattr(batch, "set_upport_telnet",
+                        lambda *a, **k: (False, "ERROR::Command is not right"))
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert res["status"] == "failed"
+    assert "telnet" in res["note"]
+    assert res["upport_mode"] == ""
+
+
+# --- equipmode: sudo tidak ada & permission denied -----------------------
+
+def test_telnet_rejected_kenali_permission_denied_dan_file_hilang():
+    assert batch._telnet_rejected(
+        "/usr/bin/EquipMode.sh: line 45: can't create /mnt/jffs2/Equip.sh: Permission denied")
+    assert batch._telnet_rejected("ls: /usr/bin/restorehwmode.sh: No such file or directory")
+    assert not batch._telnet_rejected("on\r\nWAP(Dopra Linux) #")
+
+
+def test_first_error_line_ambil_baris_penyebab():
+    out = ("can't create /mnt/jffs2/Equip.sh: Permission denied\r\n"
+           "on\r\nWAP(Dopra Linux) #")
+    assert "Permission denied" in batch._first_error_line(out)
+
+
+def test_equipmode_fallback_tanpa_sudo(monkeypatch, tmp_path):
+    """`sudo` tidak ada -> restorehwmode.sh dicoba tanpa sudo."""
+    calls = {}
+    seen = []
+
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        if "EquipMode.sh on" in commands:
+            return True, {c: (True, "ok") for c in commands}
+        if "sudo restorehwmode.sh" in commands:
+            seen.append("sudo")
+            return True, {c: (True, "ERROR::Command is not existed") if "sudo" in c
+                          else (True, "ok") for c in commands}
+        if "restorehwmode.sh" in commands:
+            seen.append("nosudo")
+            return True, {c: (True, "success!") for c in commands}
+        return True, {c: (True, "success!") for c in commands}
+
+    _full_fakes(monkeypatch, calls)
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert seen == ["sudo", "nosudo"]
+    assert res["status"] == "ok", res
+    assert "equipmode dilewati" not in res["note"]
+
+
+def test_equipmode_dilewati_dengan_alasan_yang_benar(monkeypatch, tmp_path):
+    """Kalau EquipMode.sh gagal nulis flag, log/note sebut alasan aslinya."""
+    calls = {}
+
+    def fake_run(host, user, password, commands, verbose=True, retries=3):
+        if "EquipMode.sh on" in commands:
+            return True, {"EquipMode.sh on": (
+                True,
+                "/usr/bin/EquipMode.sh: line 45: can't create "
+                "/mnt/jffs2/Equip.sh: Permission denied\r\non\r\n")}
+        return True, {c: (True, "success!") for c in commands}
+
+    _full_fakes(monkeypatch, calls)
+    monkeypatch.setattr(batch, "run_sequence", fake_run)
+
+    res = batch.process_one("192.168.100.1", "1_1010.xml", "2 - R022.bin",
+                            backup_root=str(tmp_path), quiet=True)
+
+    assert "equipmode dilewati" in res["note"]
+    assert "EquipMode.sh on" in res["note"]

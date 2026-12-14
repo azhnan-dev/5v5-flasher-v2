@@ -24,7 +24,7 @@ import datetime
 
 from steps.modem_http import (detect_modem, login_host, get_device_info, short_serial,
                               download_config, upload_xml_auto, upload_firmware,
-                              get_upport_mode, set_upport_mode_http)
+                              get_upport_mode)
 from steps.wait_reboot import wait_for_up, wait_for_port, port_open
 from steps.telnet_client import run_sequence
 from steps import ui
@@ -34,9 +34,24 @@ DEFAULT_HOSTS = ["192.168.18.1", "192.168.100.1"]
 # urutan perintah telnet (persis seperti .bat asli)
 SEQ_EQUIPMODE_1 = ["su", "shell", "EquipMode.sh on", "exit", "quit", "quit"]
 SEQ_EQUIPMODE_2 = ["su", "shell", "sudo restorehwmode.sh", "exit", "reset"]
-SEQ_EPON_EPON = ["su", "set upport mode 2 upportid 0x102001",
-                 "shell", "EquipMode.sh off", "reboot", "exit", "reset"]
+# Sebagian firmware (mis. R022) tidak punya `sudo` -> `ERROR::Command is not existed`.
+# Varian tanpa sudo dipakai sebagai fallback sebelum menyerah.
+SEQ_EQUIPMODE_2_NOSUDO = ["su", "shell", "restorehwmode.sh", "exit", "reset"]
 SEQ_REBOOT = ["reboot"]
+
+# Bentuk perintah `set upport` dicoba berurutan: bentuk .bat asli dulu (paling
+# spesifik), lalu bentuk polos. Sebagian firmware (mis. R022 yang diuji di
+# lapangan) membalas "ERROR::Command is not right" untuk `... upportid ...`,
+# tapi `set upport mode 2` polos justru menjawab "success!".
+SEQ_EPON_SET_VARIANTS = ["set upport mode {mode} upportid {upportid}",
+                         "set upport mode {mode}"]
+
+# Perintah penutup SESUDAH mode berhasil diset: matikan equip mode lalu reboot.
+SEQ_EPON_TEARDOWN = ["su", "shell", "EquipMode.sh off", "reboot", "exit", "reset"]
+
+# Bentuk lama (satu rangkaian utuh) - dipertahankan untuk kompatibilitas.
+SEQ_EPON_EPON = (["su", SEQ_EPON_SET_VARIANTS[0].format(mode=2, upportid="0x102001")]
+                 + SEQ_EPON_TEARDOWN[1:])
 
 
 def log(msg, level="INFO"):
@@ -180,16 +195,107 @@ def _retry_web(fn, attempts=3, delay=5, what="operasi web"):
     return False, last
 
 
+def _read_info(host, cookie, attempts=2, delay=2):
+    """
+    Baca identitas modem dengan toleransi koneksi putus.
+
+    Web UI modem kadang menutup koneksi tanpa balasan (RemoteDisconnected),
+    terutama sesaat setelah reboot/equip mode. Kalau tidak ditangani, satu
+    gangguan kecil mematikan seluruh mode stasiun.
+    """
+    for i in range(attempts):
+        try:
+            return get_device_info(host, cookie) or {}
+        except Exception as e:
+            if i + 1 >= attempts:
+                log(f"Gagal baca identitas modem: {type(e).__name__}", "WARN")
+                return {}
+            time.sleep(delay)
+    return {}
+
+
+_ERR_HINTS = ("error::", "permission denied", "no such file", "not existed",
+              "not right", "not found", "input para")
+
+
 def _telnet_rejected(result):
     """True kalau shell telnet firmware menolak perintah (whitelist beda).
 
     `run_sequence` menganggap perintah 'sukses' selama prompt balik, walaupun
-    modem menjawab ERROR::Command is not existed. Jadi harus cek isi hasilnya.
+    modem menjawab ERROR::Command is not existed / Command is not right /
+    Permission denied. Jadi harus cek isi hasilnya.
     """
     text = str(result).lower()
-    return ("command is not existed" in text or
-            "input para is not right" in text or
-            "command not found" in text)
+    return any(h in text for h in _ERR_HINTS)
+
+
+def _first_error_line(result, limit=140):
+    """Ambil satu baris yang paling menjelaskan kegagalan (untuk pesan log)."""
+    text = str(result).replace("\r", "\n")
+    for line in text.split("\n"):
+        s = line.strip("\x07 \t")
+        if s and any(h in s.lower() for h in _ERR_HINTS):
+            return s[:limit]
+    return text.strip().replace("\n", " ")[:limit]
+
+
+def _seq_failures(result):
+    """Kumpulkan perintah yang ditolak firmware: [(perintah, alasan), ...]."""
+    if not isinstance(result, dict):
+        return [("-", _first_error_line(result))] if _telnet_rejected(result) else []
+    bad = []
+    for cmd, item in result.items():
+        out = item[1] if isinstance(item, tuple) and len(item) == 2 else str(item)
+        if _telnet_rejected(out):
+            bad.append((cmd, _first_error_line(out)))
+    return bad
+
+
+def _telnet_success(result):
+    """True kalau firmware menjawab sukses (mis. `success!`)."""
+    return "success" in str(result).lower()
+
+
+def _seq_output(result, command):
+    """Ambil output satu perintah dari hasil `run_sequence` (bentuk apa pun)."""
+    if isinstance(result, dict):
+        item = result.get(command)
+        if isinstance(item, tuple) and len(item) == 2:
+            return str(item[1])
+        return "" if item is None else str(item)
+    return str(result)
+
+
+def set_upport_telnet(host, mode=2, upportid="0x102001", teardown=True,
+                      user="root", password="admin"):
+    """
+    Set upstream port mode lewat telnet, tahan beda firmware.
+
+    Perintah `set upport mode 2 upportid 0x102001` (bentuk .bat asli) tidak
+    diterima semua firmware - sebagian membalas `ERROR::Command is not right`,
+    tapi `set upport mode 2` polos justru `success!`. Karena itu varian dicoba
+    berurutan (lihat `SEQ_EPON_SET_VARIANTS`) sebelum menyerah ke fallback web.
+
+    `ok` menilai PERINTAH SET-nya sendiri, bukan seluruh rangkaian: perintah
+    penutup (`shell`/`EquipMode.sh off`/`reboot`) sering memutus koneksi dan
+    dulu membuat hasil dianggap gagal padahal mode sudah terset.
+
+    Return (ok, keterangan/output perintah yang dipakai).
+    """
+    tried = []
+    for tmpl in SEQ_EPON_SET_VARIANTS:
+        cmd = tmpl.format(mode=mode, upportid=upportid)
+        ok, res = run_sequence(host, user, password, ["su", cmd], verbose=False)
+        out = _seq_output(res, cmd)
+        item = res.get(cmd) if isinstance(res, dict) else None
+        confirmed = bool(item[0]) if isinstance(item, tuple) else bool(ok)
+        if not _telnet_rejected(out) and (confirmed or _telnet_success(out)):
+            if teardown:
+                run_sequence(host, user, password, SEQ_EPON_TEARDOWN, verbose=False)
+            return True, out
+        tried.append(f"{cmd}: {(out or 'tidak ada balasan').strip()[-160:]}")
+
+    return False, " | ".join(tried)
 
 
 def _csv_append(backup_root, row):
@@ -248,7 +354,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
 
     # --- 2) identitas ---
     ui.step(2)
-    info = get_device_info(host, cookie) or {}
+    info = _read_info(host, cookie)
     sn = info.get("SerialNumber", "")
     res.update({"serial": sn, "serial_short": short_serial(sn),
                 "model": info.get("ModelName", "?"),
@@ -328,7 +434,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
         if wait_for_port(host, 80, timeout=75, verbose=False):
             okv, ckv = login_wait(host, timeout=60, quiet=True)
             if okv:
-                res["software_after_flash"] = (get_device_info(host, ckv) or {}).get(
+                res["software_after_flash"] = _read_info(host, ckv).get(
                     "SoftwareVersion", "")
                 if res["software_after_flash"]:
                     log(f"Versi setelah flash: {res['software_after_flash']}", "OK")
@@ -337,19 +443,26 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     ui.step(6)
     with ui.Spinner("EquipMode.sh on"):
         ok1, r1 = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_1, verbose=False)
-    telnet_rejected = _telnet_rejected(r1)
+    failed = _seq_failures(r1)
     ok2 = False
-    if not telnet_rejected:
+    if not failed:
         time.sleep(2)
         with ui.Spinner("restorehwmode.sh (mode default pabrik)"):
             ok2, r2 = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_2, verbose=False)
-        telnet_rejected = telnet_rejected or _telnet_rejected(r2)
-    if telnet_rejected:
-        # Mis. V5R022C10S164: EquipMode.sh/restorehwmode.sh tidak ada di whitelist.
+        failed = _seq_failures(r2)
+        # Firmware tanpa `sudo` -> ulangi tanpa sudo (mis. R022: "Command is not existed").
+        if failed and all("sudo" in cmd for cmd, _ in failed):
+            log("`sudo` tidak tersedia di firmware ini - coba restorehwmode.sh tanpa sudo.", "WARN")
+            with ui.Spinner("restorehwmode.sh (tanpa sudo)"):
+                ok2, r2 = run_sequence(host, "root", "admin", SEQ_EQUIPMODE_2_NOSUDO,
+                                       verbose=False)
+            failed = _seq_failures(r2)
+    if failed:
         # Tidak ada perintah yang dijalankan, jadi tidak ada reboot untuk ditunggu.
-        log("Telnet firmware ini tidak menyediakan EquipMode.sh - "
-            "lewati equipmode, lanjut lewat web.", "WARN")
-        res["note"] = "equipmode dilewati (telnet ditolak firmware)"
+        cmd, why = failed[0]
+        log(f"Equipmode tidak bisa dijalankan: `{cmd}` -> {why}", "WARN")
+        log("Lewati equipmode, lanjut ke set EPON (telnet).", "WARN")
+        res["note"] = f"equipmode dilewati ({cmd} ditolak firmware)"
     else:
         if not (ok1 or ok2):
             res["status"], res["note"] = "failed", "equipmode gagal"
@@ -366,31 +479,13 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
         host = host2
         log(f"Modem kembali di {host} (via telnet)", "OK")
 
-    # --- 7) set EPON ---
+    # --- 7) set EPON (khusus telnet CLI) ---
     ui.step(7)
     with ui.Spinner("set upport mode 2 (EPON)"):
-        oke, r3 = run_sequence(host, "root", "admin", SEQ_EPON_EPON, verbose=False)
-    if _telnet_rejected(r3) or not oke:
-        # Fallback web: set.cgi dengan y=...ResetBoard di URL (sudah sesuai form asli).
-        log("Telnet 'set upport mode' tidak tersedia - set EPON lewat web UI.", "WARN")
-        if wait_for_port(host, 80, timeout=90, verbose=False):
-            okv, ckv = login_wait(host, timeout=90, quiet=True)
-        else:
-            okv, ckv = False, ""
-        if okv:
-            try:
-                oku, webresp = set_upport_mode_http(host, ckv, 2, reboot=True, verbose=False)
-                oke = bool(oku)
-                if not oke:
-                    log(f"Web set.cgi ditolak: {str(webresp)[:120]}", "WARN")
-            except Exception as e:
-                # Modem reboot tepat setelah set.cgi -> koneksi putus. Ini normal.
-                log(f"Web set.cgi terputus (modem reboot): {type(e).__name__}", "WARN")
-                oke = True
-        else:
-            oke = False
+        oke, r3 = set_upport_telnet(host, mode=2, teardown=True)
     if not oke:
-        res["status"], res["note"] = "failed", "set upport mode gagal"
+        log("Set EPON via telnet gagal - cek respons di atas.", "ERR")
+        res["status"], res["note"] = "failed", "set upport mode gagal (telnet)"
         return res
     log("Perintah EPON dikirim. Modem reboot ...", "OK")
     time.sleep(10)
@@ -414,9 +509,14 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             host = host2
             ok, cookie = login_wait(host, timeout=120, quiet=True)
     if ok:
-        info2 = get_device_info(host, cookie) or {}
+        info2 = _read_info(host, cookie)
         res["software_final"] = info2.get("SoftwareVersion", "")
-        mode = get_upport_mode(host, cookie)
+        try:
+            mode = get_upport_mode(host, cookie)
+        except Exception as e:
+            # Koneksi web bisa putus sesaat setelah reboot; jangan matikan batch.
+            log(f"Baca upport mode gagal: {type(e).__name__}", "WARN")
+            mode = None
         res["upport_mode"] = mode or "?"
         if mode == "2":
             res["status"], res["note"] = "ok", prefix + "EPON aktif (mode=2)"
@@ -467,7 +567,7 @@ def run_batch(xml, bin_path, backup_root=None, limit=0, once=False,
         sn = ""
         info = {}
         if ok:
-            info = get_device_info(host, cookie) or {}
+            info = _read_info(host, cookie)
             sn = info.get("SerialNumber", "")
         if sn and sn in done:
             log(f"Modem {short_serial(sn)} SUDAH pernah diproses. Cabut & colok modem berikutnya.", "WARN")
@@ -479,8 +579,17 @@ def run_batch(xml, bin_path, backup_root=None, limit=0, once=False,
                   f"{info.get('ModelName', '?')}  {ui.sym('dot')}  host {host}"],
                  title="MULAI PROSES", color="cyan", icon=ui.sym("raquo"))
 
-        res = process_one(host, xml, bin_path, backup_root=backup_root,
-                          dry_run=dry_run, quiet=quiet, bin_map=bin_map)
+        try:
+            res = process_one(host, xml, bin_path, backup_root=backup_root,
+                              dry_run=dry_run, quiet=quiet, bin_map=bin_map)
+        except Exception as e:
+            # Mode stasiun tidak boleh mati karena satu gangguan tak terduga:
+            # catat sebagai gagal, lalu lanjut menunggu modem berikutnya.
+            log(f"Proses modem gagal tak terduga: {type(e).__name__}: {e}", "ERR")
+            res = {"host": host, "serial": sn, "serial_short": short_serial(sn),
+                   "model": info.get("ModelName", "?"), "upport_mode": "",
+                   "status": "failed",
+                   "note": f"error tak terduga: {type(e).__name__}"}
         res["index"] = n
         if res.get("serial"):
             done[res["serial"]] = res

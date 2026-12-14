@@ -21,11 +21,10 @@ Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di
 | `4 - Epon Mode.bat` / `step 3 - 18.1 Epon.bat` | `epon --mode epon` | `steps/telnet_client.py` |
 | `AIO.bat` | `aio` | — |
 | `CommandTelnetUpstreamPort.txt` | `epon --mode gpon/xpon/lan1..4` | — |
-| Set mode lewat web (tanpa telnet) | `upport-web --mode epon` | `steps/modem_http.py` |
 | Reboot modem | `reboot` | `steps/telnet_client.py` |
 | **Flash massal otomatis (station colok-cabut)** | **`batch`** | `steps/batch.py` |
 
-**Fase 2 SELESAI:** flash ternyata bisa lewat halaman web **Firmware Upgrade** (`Firmwareupload.cgi`) — lihat `flash-web`. Jadi replikasi UDP multicast (`OntSoftwareBroadcaster`) **tidak diperlukan**. `upport-web` bisa set mode lewat web, tapi jalur utama tetap telnet (`epon`).
+**Fase 2 SELESAI:** flash ternyata bisa lewat halaman web **Firmware Upgrade** (`Firmwareupload.cgi`) — lihat `flash-web`. Jadi replikasi UDP multicast (`OntSoftwareBroadcaster`) **tidak diperlukan**. Set mode upstream **hanya lewat telnet** (`epon`); jalur web `upport-web`/`set.cgi` sudah dihapus karena tidak reliabel.
 
 ### Endpoint web UI asli (terverifikasi di EG8145V5)
 
@@ -36,7 +35,7 @@ Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di
 | Upload config | `POST <form action>` = `/html/ssmp/cfgfile/cfgfileupload.cgi?RequestFile=html/ssmp/reset/reset.asp&FileType=config` (field `onttoken` + `browse`) |
 | Backup config | `POST /html/ssmp/cfgfile/cfgfiledown.cgi?&RequestFile=html/ssmp/cfgfile/cfgfile.asp` (body `x.X_HW_Token=<onttoken>`) → `hw_ctree.xml` |
 | Upload firmware | `POST <form action>` = `/html/ssmp/fireware/Firmwareupload.cgi?RequestFile=/html/ssmp/reset/reset.asp&FileType=image` (field `onttoken` + `browse`) |
-| Set upport mode | `POST /html/ssmp/mainupportcfg/set.cgi?...&x=InternetGatewayDevice.DeviceInfo` (`x.X_HW_UpPortMode`, `x.X_HW_UpPortID`, `x.X_HW_Token`) |
+| Set upport mode (`set.cgi`) | **tidak dipakai lagi** — dulu `POST /html/ssmp/mainupportcfg/set.cgi?...&x=InternetGatewayDevice.DeviceInfo`; sekarang set mode hanya lewat telnet |
 | Reboot | `y=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard` |
 
 > **Adaptif antar-versi firmware.** URL upload **tidak di-hardcode**: diambil dari
@@ -75,7 +74,6 @@ python3 flasher.py --host auto full --xml defaultconfig.xml
 
 # alternatif lewat web (tanpa telnet):
 python3 flasher.py --host 192.168.18.1 flash-web "2 - R022.bin"
-python3 flasher.py --host 192.168.18.1 upport-web --mode epon
 ```
 
 ### Termux Android
@@ -102,7 +100,6 @@ python3 flasher.py epon [--host IP] [--mode epon|gpon|xpon|lan1..4]
 python3 flasher.py aio [--host IP]                # equipmode + epon
 python3 flasher.py full [--xml file] [--bin file] # alur lengkap step.md
 python3 flasher.py flash-web <file.bin> [--host IP]      # upload firmware via web (= pengganti .exe)
-python3 flasher.py upport-web [--mode epon] [--host IP]  # set mode via web (tanpa telnet)
 python3 flasher.py reboot [--host IP]             # reboot modem via telnet
 python3 flasher.py batch [--xml f] [--bin f] [--bin-r020 f] [--bin-r022 f]   # MODE STATION: proses modem otomatis satu per satu
 python3 flasher.py flash <file.bin>               # STUB lama (UDP multicast, tidak dipakai)
@@ -201,10 +198,19 @@ Login, buka `/html/ssmp/fireware/firmware.asp` untuk ambil `onttoken`, lalu POST
 Polling: tunggu host mati (ping gagal) → tunggu ping hidup lagi → tunggu port 23 (telnet) dan 80 (web) terbuka.
 
 ### 4. equipmode
-Telnet `root/admin` → `su` → `shell` → `EquipMode.sh on` → `sudo restorehwmode.sh` → `reset`. Implementasi raw socket dengan handling IAC telnet (menggantikan VBS SendKeys).
+Telnet `root/admin` → `su` → `shell` → `EquipMode.sh on` → `sudo restorehwmode.sh` → `reset`. Kalau firmware tidak punya `sudo`, otomatis dicoba `restorehwmode.sh` tanpa `sudo`. Implementasi raw socket dengan handling IAC telnet (menggantikan VBS SendKeys).
 
 ### 5. epon
 Telnet → `set upport mode 2 upportid 0x102001` (EPON) → `EquipMode.sh off` → `reboot`. Mode lain: `gpon (1)`, `xpon (4)`, `lan1..4 (3)`.
+
+> **Beda firmware (penting):** sebagian firmware menolak bentuk `... upportid 0x...`
+> dengan `ERROR::Command is not right`, tapi menerima **`set upport mode 2` polos**
+> (`success!`). Karena itu `set_upport_telnet()` mencoba varian berurutan:
+> `set upport mode N upportid 0x...` → `set upport mode N`. Kalau keduanya gagal,
+> langkah EPON dinyatakan **gagal** (tidak ada fallback web lagi).
+> Hasil juga dinilai dari **perintah set itu sendiri** (`success!`), bukan dari
+> seluruh rangkaian — `shell`/`EquipMode.sh off`/`reboot` memang sering memutus
+> koneksi dan dulu membuat mode yang sudah terset dianggap gagal.
 
 ## Hasil uji END-TO-END di ONT nyata (29 Sep 2026) — BERHASIL ✅
 
@@ -248,8 +254,14 @@ per-serial → upload config → flash → equipmode → EPON → verifikasi, ta
   - **Bug lama (sudah diperbaiki)**: `wait_for_modem()` adalah `while True` tanpa timeout yang hanya mengecek HTTP port 80 → `batch` menggantung **selamanya** di akhir step 6. Sekarang step 6 & 7 menunggu lewat **telnet** (`wait_for_telnet`), dan semua penungguan punya **timeout** + status `failed` yang jelas.
 - **Tipe modem bermacam-macam**: `V300R020` (`HWTC9A1892AF`), `V500R020` (`HWTC4F162DAC`), `V500R022` (`HWTC83CEDFB2`). `batch` sekarang bisa memilih file firmware sesuai versi modem (`--bin-r020` / `--bin-r022`, atau otomatis dari `R020.bin` / `2 - R022.bin`). Ada juga safety-net: kalau 2 file firmware itu **identik** (biasanya salah copy/rename), tool memberi peringatan.
 - Setelah reboot pasca `restorehwmode`, web UI sempat menampilkan `index.asp` = "Waiting..." (itu **redirector permanen**, bukan lock) dan login gagal selama beberapa detik → **tunggu 1-2 menit** sampai `login.cgi` mengembalikan cookie `sid`.
-- Shell telnet bersifat **whitelist**: `ls`, `set`, `EquipMode.sh`, `restorehwmode.sh`, `reboot` jalan; `cat`, `whoami`, pipe `|`, dan `;` menghasilkan `ERROR::Command is not existed` / `ERROR::Input para is not right`.
+- Shell telnet bersifat **whitelist**: `ls`, `set`, `EquipMode.sh`, `restorehwmode.sh`, `reboot` jalan; `cat`, `whoami`, pipe `|`, dan `;` menghasilkan `ERROR::Command is not existed` / `ERROR::Input para is not right` / `ERROR::Command is not right`.
+  - `ERROR::Command is not right` juga muncul kalau **sintaks** perintah tidak dikenali firmware (mis. `set upport mode 2 upportid 0x...` di firmware tertentu) — sekarang otomatis dicoba bentuk polosnya `set upport mode 2`.
   - Catatan: pada ONT yang masih di **equip mode**, `ls` di prompt `WAP>` menjawab `ERROR::Command is not existed` (whitelist beda) — itu normal, bukan tanda error flash.
+- **Batas sesi telnet**: modem hanya menerima beberapa sesi sekaligus. Kalau sesi lama menggantung (mis. tool sebelumnya di-kill), modem menampilkan `Enter the ID of the session to be removed:` alih-alih prompt. Login sekarang otomatis memilih sesi lama untuk dihapus (`1`) lalu lanjut — dulu kondisi ini membuat semua perintah "timeout" dan memaksa fallback web.
+- **Kenapa equipmode sering dilewati di R022** — dua sebab nyata di firmware:
+  - `sudo` tidak ada: `sudo restorehwmode.sh` → `ERROR::Command is not existed`. Tool sekarang otomatis mencoba `restorehwmode.sh` **tanpa sudo**.
+  - `EquipMode.sh on` bisa mencetak `on` **tapi gagal menulis flag**: `can't create /mnt/jffs2/Equip.sh: Permission denied`. Artinya equip mode tidak aktif (web tetap hidup) — bukan modem rusak.
+  - `/bin/restorehwmode.sh` bermode `750 root:root`, jadi dari shell telnet non-root hasilnya `Permission denied`. Tool mencatat perintah + alasan aslinya di log dan note (`equipmode dilewati (<perintah> ditolak firmware)`), lalu lanjut ke `set upport` — yang tetap berhasil.
 - **Telnet tidak perlu sebelum flash**: port 23 memang baru kebuka setelah `2 - R022.bin` masuk. Jadi `flash-web` wajib sebelum `equipmode`/`epon`.
 
 ## Troubleshooting

@@ -166,6 +166,13 @@ class TelnetClient:
         self._send_line(password)
         # tunggu prompt Huawei: WAP> atau SU_WAP> atau #
         pat, buf = self.expect(r"WAP>|SU_WAP>|#", timeout=8)
+        # Firmware membatasi jumlah sesi telnet. Kalau sesi lama menggantung,
+        # modem minta ID sesi yang dihapus (bukan menampilkan prompt) - hapus
+        # sesi lama lalu lanjut, jangan dianggap login gagal.
+        if re.search(r"Enter the ID of the session", buf, re.IGNORECASE):
+            self.log("Sesi telnet penuh - hapus sesi lama modem ...", "WARN")
+            self._send_line("1")
+            pat, buf = self.expect(r"WAP>|SU_WAP>|#", timeout=8)
         # deteksi kegagalan dari ISI buffer (bukan dari string pattern!)
         if re.search(r"incorrect|failed|invalid password", buf, re.IGNORECASE):
             self.log(f"Login gagal ke {self.host} dengan {user}/{password}: {repr(buf[-200:])}", "ERR")

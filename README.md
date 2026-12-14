@@ -63,7 +63,7 @@ Atau cukup **dobel-klik `flasher\flash.bat`**.
 | Upload config default (`.xml`) | `upload-xml` |
 | Flash firmware (`.bin`) via web UI | `flash-web` |
 | EquipMode + restore factory (`restorehwmode.sh`) | `equipmode` |
-| Ganti mode upstream (EPON/GPON/XPON) | `epon`, `upport-web` |
+| Ganti mode upstream (EPON/GPON/XPON) | `epon` (via telnet) |
 | Alur lengkap step-by-step | `full` |
 | **Stasiun otomatis: colok-cabut, ganti modem sendiri** | **`batch`** |
 | Tampilan terminal keren (warna, STEP, progress, alert) | otomatis / `--plain` |
@@ -92,7 +92,7 @@ Atau cukup **dobel-klik `flasher\flash.bat`**.
 python3 flasher.py --host 192.168.18.1 detect      # target IP manual
 python3 flasher.py equipmode                       # EquipMode + restorehwmode
 python3 flasher.py epon --mode epon                # set EPON (via telnet)
-python3 flasher.py upport-web --mode gpon          # set GPON (via web, tanpa telnet)
+python3 flasher.py epon --mode gpon                # set GPON (via telnet)
 python3 flasher.py backup --out backup/asli.bin    # backup ke path tertentu
 
 python3 flasher.py full --bin "2 - R022.bin"       # alur lengkap pakai config default

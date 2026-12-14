@@ -196,3 +196,8 @@ def test_get_upport_mode_bukan_http_200(monkeypatch):
 def test_get_upport_mode_tanpa_stconfigport(monkeypatch):
     monkeypatch.setattr(mh, "_get_page", lambda *a, **k: (200, "<html>halaman lain</html>"))
     assert mh.get_upport_mode("h", "cookie") is None
+
+
+def test_set_upport_mode_http_sudah_dihapus():
+    """Set EPON wajib lewat telnet; jalur web sengaja dihapus."""
+    assert not hasattr(mh, "set_upport_mode_http")

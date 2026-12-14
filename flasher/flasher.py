@@ -13,9 +13,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 from steps.telnet_client import TelnetClient, run_sequence
 from steps.modem_http import (detect_modem, try_login_any_host, upload_xml_auto,
                               login_host, download_config, upload_firmware,
-                              set_upport_mode_http, get_device_info)
+                              get_device_info)
 from steps.wait_reboot import wait_reboot, wait_for_up, wait_for_port, ping_once
-from steps.batch import run_batch, pick_bin
+from steps.batch import run_batch, pick_bin, set_upport_telnet
 from steps import discovery
 from steps.discovery import (discover, preferred_source_ip,
                              DEFAULT_MULTICAST_IP, DEFAULT_PORT,
@@ -190,20 +190,8 @@ def cmd_flash_web(args):
 
 
 def cmd_upport_web(args):
-    host = _resolve_host(args.host, verbose=True)
-    ok, cookie = login_host(host, verbose=True)
-    if not ok:
-        log(f"Login gagal ke {host}", "ERR")
-        return 1
-    mode_map = {"gpon": 1, "epon": 2, "xpon": 4, "lan": 3, "wifi": 8}
-    mode = mode_map.get(args.mode, 2)
-    oku, text = set_upport_mode_http(host, cookie, mode, reboot=True, verbose=True)
-    if oku:
-        log(f"Upport mode {args.mode} ({mode}) dikirim. Modem reboot...", "OK")
-        if not args.no_wait:
-            wait_for_up(host, timeout=120, verbose=True)
-        return 0
-    log("Set upport via web gagal. Cek respons di atas.", "ERR")
+    log("Perintah 'upport-web' sudah dihapus: set EPON hanya lewat telnet.", "ERR")
+    log("Pakai: python3 flasher.py --host <IP> epon --mode epon", "INFO")
     return 1
 
 
@@ -338,7 +326,8 @@ def cmd_epon(args):
     mode_val = mode_map.get(mode, "2")
     upport_val = upport_map.get(mode, "0x102001")
     log(f"=== Set Upport Mode {mode.upper()} ({mode_val} {upport_val}) di {host} ===")
-    ok, res = _run_telnet_sequence(host, "root", "admin", ["su", f"set upport mode {mode_val} upportid {upport_val}", "shell","EquipMode.sh off","reboot","exit","reset"])
+    ok, res = set_upport_telnet(host, mode=int(mode_val), upportid=upport_val,
+                                teardown=True)
     if ok:
         log(f"Mode {mode} berhasil, modem reboot...", "OK")
     else:
@@ -508,8 +497,8 @@ def build_parser():
     s.add_argument("--once", action="store_true", help="proses 1 modem lalu berhenti")
     s.add_argument("--dry-run", action="store_true", help="hanya login+backup, tidak mengubah modem")
     s.set_defaults(func=cmd_batch)
-    s = sub.add_parser("upport-web", help="Set upstream port mode via web UI (setara 'set upport mode')")
-    s.add_argument("--mode", default="epon", choices=["gpon", "epon", "xpon", "lan", "wifi"], help="mode upport (default: epon)")
+    s = sub.add_parser("upport-web", help="DIHAPUS - set EPON sekarang hanya lewat telnet (pakai 'epon')")
+    s.add_argument("--mode", default="epon", choices=["gpon", "epon", "xpon", "lan", "wifi"], help="(tidak dipakai lagi)")
     s.add_argument("--no-wait", action="store_true")
     s.set_defaults(func=cmd_upport_web)
     s = sub.add_parser("flash", help="(Fase 2 STUB) Flash .bin via UDP multicast - belum implementasi")
