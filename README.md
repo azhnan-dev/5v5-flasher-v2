@@ -169,6 +169,7 @@ Ctrl+C kapan saja untuk berhenti (ringkasan tetap dicetak).
 > **Menunggu reboot juga tidak lagi pakai `sleep(10)` buta:** setiap titik reboot
 > (upload config, flash, equipmode, set EPON) menunggu **ping hilang** dulu
 > (`wait_for_down`, ~1–2 s), baru polling sampai modem siap. Hemat ±30 s per modem.
+> Setiap fase reboot mencetak durasinya, mis. `(reboot 32s)`, supaya kelihatan waktu habis di mana.
 
 ### ⚠️ Penting: web UI MATI selama equip mode
 

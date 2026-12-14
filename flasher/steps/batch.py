@@ -164,7 +164,7 @@ def wait_for_link(hosts=None, timeout=240, poll=1, quiet=False):
         time.sleep(poll)
 
 
-def wait_for_removal(hosts=None, stable=3, poll=1, quiet=False):
+def wait_for_removal(hosts=None, stable=2, poll=1, quiet=False):
     """Tunggu sampai modem benar-benar DICABUT (semua host mati selama `stable` detik)."""
     hosts = hosts or DEFAULT_HOSTS
     down_since = None
@@ -184,7 +184,7 @@ def wait_for_removal(hosts=None, stable=3, poll=1, quiet=False):
         time.sleep(poll)
 
 
-def _wait_reboot_start(host, timeout=15):
+def _wait_reboot_start(host, timeout=10):
     """
     Tunggu modem benar-benar mulai reboot (ping hilang), lalu lanjut.
 
@@ -371,6 +371,9 @@ def set_upport_telnet(host, mode=2, upportid="0x102001", teardown=True,
                 run_sequence(host, user, password, SEQ_EPON_TEARDOWN, verbose=False)
             return True, out
         tried.append(f"{cmd}: {(out or 'tidak ada balasan').strip()[-160:]}")
+        if "command is not existed" in out.lower():
+            # perintahnya memang tidak ada -> varian lain (prefix yang sama) pasti sama
+            break
 
     return False, " | ".join(tried)
 
@@ -503,6 +506,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "upload config gagal"
             return res
         log("Config terupload, modem reboot ...", "OK")
+        _t0 = time.time()
         _wait_reboot_start(host)
         with ui.Spinner("Menunggu modem hidup kembali"):
             host2 = wait_for_link(timeout=240, quiet=True)
@@ -510,7 +514,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "modem tidak kembali setelah upload config (timeout 240s)"
             return res
         host = host2
-        log(f"Modem hidup lagi di {host}", "OK")
+        log(f"Modem hidup lagi di {host} (reboot {time.time() - _t0:.0f}s)", "OK")
         with ui.Spinner("Login ulang"):
             ok, cookie = login_wait(host, timeout=180, quiet=True)
         if not ok:
@@ -533,6 +537,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "firmware ditolak web"
             return res
         log("Firmware diterima web. Menunggu telnet aktif ...", "OK")
+        _t0 = time.time()
         _wait_reboot_start(host)
         with ui.Spinner("Menunggu telnet aktif (port 23)"):
             wait_for_up(host, timeout=180, verbose=False)
@@ -541,7 +546,7 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
             res["status"], res["note"] = "failed", "telnet tidak terbuka setelah flash"
             return res
         host = host2
-        log("Telnet aktif (port 23 terbuka)", "OK")
+        log(f"Telnet aktif (port 23 terbuka, reboot {time.time() - _t0:.0f}s)", "OK")
 
         # Cek apakah flash BENAR-BENAR mengubah versi firmware.
         # (web kadang belum hidup di titik ini -> cek dilewati, bukan gagal)

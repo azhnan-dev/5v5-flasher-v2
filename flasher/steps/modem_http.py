@@ -538,7 +538,8 @@ def upload_firmware(host, cookie, bin_path, verbose=True):
     return True, text
 
 
-def set_upport_mode_http(host, cookie, mode, upportid=None, reboot=True, verbose=True):
+def set_upport_mode_http(host, cookie, mode, upportid=None, reboot=True, verbose=True,
+                         timeout=12):
     """
     Set upstream port mode lewat web UI (`set.cgi`) - LAST RESORT.
 
@@ -578,7 +579,7 @@ def set_upport_mode_http(host, cookie, mode, upportid=None, reboot=True, verbose
         headers["Cookie"] = cookie
     if verbose:
         _log(f"POST set.cgi mode={mode} upportid={upportid} main={main_up} ...")
-    status, resp_headers, resp_body, _ = _http_request(host, "POST", path, headers=headers, data=body, timeout=60)
+    status, resp_headers, resp_body, _ = _http_request(host, "POST", path, headers=headers, data=body, timeout=timeout)
     text = resp_body.decode("utf-8", "ignore")
     if verbose:
         _log(f"HTTP {status} respons: {text[:300]!r}")
