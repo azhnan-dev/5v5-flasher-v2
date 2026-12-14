@@ -24,7 +24,7 @@ import datetime
 
 from steps.modem_http import (detect_modem, login_host, get_device_info, short_serial,
                               download_config, upload_xml_auto, upload_firmware,
-                              get_upport_mode, DEFAULT_HOSTS)
+                              get_upport_mode, set_upport_mode_http, DEFAULT_HOSTS)
 from steps.wait_reboot import wait_for_up, wait_for_down, wait_for_port, port_open
 from steps.telnet_client import run_sequence
 from steps import ui
@@ -348,6 +348,43 @@ def set_upport_telnet(host, mode=2, upportid="0x102001", teardown=True,
     return False, " | ".join(tried)
 
 
+def _telnet_missing(result):
+    """True kalau firmware JELAS tidak punya perintahnya (bukan timeout/izin)."""
+    return "command is not existed" in str(result).lower()
+
+
+def set_upport_with_fallback(host, mode=2, upportid="0x102001", teardown=True):
+    """
+    Set mode upstream: telnet dulu; web `set.cgi` HANYA kalau CLI tidak punya
+    perintah `set upport` (`ERROR::Command is not existed`).
+
+    Sebagian unit (mis. HWTCF177E9B8) whitelist telnet-nya tidak memuat
+    `set upport` sama sekali, tapi web UI-nya bisa. Unit normal tetap murni
+    telnet (cepat), jadi fallback ini tidak menambah waktu di jalur biasa.
+    """
+    ok, detail = set_upport_telnet(host, mode=mode, upportid=upportid,
+                                   teardown=teardown)
+    if ok:
+        return True, detail
+    if not _telnet_missing(detail):
+        return False, detail
+
+    log("CLI firmware ini tidak punya `set upport` - set EPON lewat web (set.cgi).", "WARN")
+    if not wait_for_port(host, 80, timeout=60, verbose=False):
+        return False, detail + " | web: port 80 tidak terbuka"
+    okv, ckv = login_wait(host, timeout=60, quiet=True)
+    if not okv:
+        return False, detail + " | web: login gagal"
+    try:
+        oku, webresp = set_upport_mode_http(host, ckv, mode, upportid=upportid,
+                                            reboot=True, verbose=False)
+        return bool(oku), f"web set.cgi: {str(webresp)[:200]}"
+    except Exception as e:
+        # Modem reboot tepat setelah set.cgi -> koneksi putus. Ini normal.
+        log(f"Web set.cgi terputus (modem reboot): {type(e).__name__}", "WARN")
+        return True, "web set.cgi (koneksi putus saat reboot)"
+
+
 def _csv_append(backup_root, row):
     """
     Tulis 1 baris ke backup/batch_log.csv.
@@ -532,13 +569,16 @@ def process_one(host, xml, bin_path, backup_root=None, dry_run=False, quiet=Fals
     # --- 7) set EPON (khusus telnet CLI) ---
     ui.step(7)
     with ui.Spinner("set upport mode 2 (EPON)"):
-        oke, r3 = set_upport_telnet(host, mode=2, teardown=True)
+        oke, r3 = set_upport_with_fallback(host, mode=2, teardown=True)
     if not oke:
         # r3 berisi perintah yang dicoba + balasan firmware (bukan "cek respons di atas")
         why = str(r3).strip()
-        log(f"Set EPON via telnet gagal: {why[:400]}", "ERR")
-        res["status"], res["note"] = "failed", f"set upport mode gagal (telnet): {why[:160]}"
+        log(f"Set EPON gagal: {why[:400]}", "ERR")
+        res["status"], res["note"] = "failed", f"set upport mode gagal (telnet/web): {why[:160]}"
         return res
+    if "web set.cgi" in str(r3):
+        # jejak audit: mode di-set lewat web karena CLI tidak punya perintahnya
+        res["note"] = "set EPON via web (CLI tanpa `set upport`)"
     log("Perintah EPON dikirim. Modem reboot ...", "OK")
     _wait_reboot_start(host)
     with ui.Spinner("Menunggu modem kembali (via telnet)"):

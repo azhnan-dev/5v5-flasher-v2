@@ -538,6 +538,57 @@ def upload_firmware(host, cookie, bin_path, verbose=True):
     return True, text
 
 
+def set_upport_mode_http(host, cookie, mode, upportid=None, reboot=True, verbose=True):
+    """
+    Set upstream port mode lewat web UI (`set.cgi`) - LAST RESORT.
+
+    Dipakai HANYA kalau CLI firmware tidak punya perintah `set upport`
+    (menjawab `ERROR::Command is not existed`). Firmware normal tetap telnet.
+      mode: 1=GPON, 2=EPON, 4=XPON, 3=LAN, 8=WIFI
+    Return: (success, response_text)
+    """
+    MAP_ID = {1: "0x102001", 2: "0x102001", 4: "0x102001", 3: "0x00000002", 8: "0x00304008"}
+    if upportid is None:
+        upportid = MAP_ID.get(int(mode), "0x102001")
+    status, page = _get_page(host, cookie, UPPORT_PAGE)
+    if status != 200 or len(page) < 1000:
+        _log(f"Tidak bisa buka {UPPORT_PAGE} (HTTP {status})", "ERR")
+        return False, f"page HTTP {status}"
+    _, onttoken = _extract_tokens(page)
+    main_up = "Optical" if int(mode) in (1, 2, 4) else "LAN"
+    params = [
+        ("x.X_HW_UpPortMode", str(mode)),
+        ("x.X_HW_UpPortID", str(upportid)),
+        ("x.X_HW_MainUpPort", main_up),
+        ("x.X_HW_Token", onttoken),
+    ]
+    body = urllib.parse.urlencode(params).encode()
+    # Form asli menaruh y=...ResetBoard di QUERY STRING, bukan di body.
+    path = "/html/ssmp/mainupportcfg/set.cgi?&x=InternetGatewayDevice.DeviceInfo"
+    if reboot:
+        path += "&y=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard"
+    path += "&RequestFile=html/ssmp/mainupportcfg/mainupportconfig.asp"
+    headers = {
+        "Host": host,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": str(len(body)),
+        "Referer": f"http://{host}{UPPORT_PAGE}",
+    }
+    if cookie:
+        headers["Cookie"] = cookie
+    if verbose:
+        _log(f"POST set.cgi mode={mode} upportid={upportid} main={main_up} ...")
+    status, resp_headers, resp_body, _ = _http_request(host, "POST", path, headers=headers, data=body, timeout=60)
+    text = resp_body.decode("utf-8", "ignore")
+    if verbose:
+        _log(f"HTTP {status} respons: {text[:300]!r}")
+    if status not in (200, 302):
+        return False, text
+    if re.search(r"error|fail|invalid", text, re.I):
+        return False, text
+    return True, text
+
+
 def login_host(host, verbose=True):
     """Login ke satu host. Return (ok, cookie).
 

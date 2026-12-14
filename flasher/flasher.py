@@ -15,7 +15,8 @@ from steps.modem_http import (detect_modem, try_login_any_host, upload_xml_auto,
                               login_host, download_config, upload_firmware,
                               get_device_info, get_upport_mode, DEFAULT_HOSTS)
 from steps.wait_reboot import wait_reboot, wait_for_up, wait_for_port, ping_once
-from steps.batch import run_batch, pick_bin, set_upport_telnet, read_deviceinfo_telnet, UPPORT_NAMES
+from steps.batch import (run_batch, pick_bin, set_upport_with_fallback,
+                         read_deviceinfo_telnet, UPPORT_NAMES)
 from steps import discovery
 from steps.discovery import (discover, preferred_source_ip,
                              DEFAULT_MULTICAST_IP, DEFAULT_PORT,
@@ -364,8 +365,8 @@ def cmd_epon(args):
     mode_val = mode_map.get(mode, "2")
     upport_val = upport_map.get(mode, "0x102001")
     log(f"=== Set Upport Mode {mode.upper()} ({mode_val} {upport_val}) di {host} ===")
-    ok, res = set_upport_telnet(host, mode=int(mode_val), upportid=upport_val,
-                                teardown=True)
+    ok, res = set_upport_with_fallback(host, mode=int(mode_val), upportid=upport_val,
+                                       teardown=True)
     if ok:
         log(f"Mode {mode} berhasil, modem reboot...", "OK")
     else:

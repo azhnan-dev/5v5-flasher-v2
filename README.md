@@ -64,7 +64,7 @@ Atau cukup **dobel-klik `flasher\flash.bat`**.
 | Upload config default (`.xml`) | `upload-xml` |
 | Flash firmware (`.bin`) via web UI | `flash-web` |
 | EquipMode + restore factory (`restorehwmode.sh`) | `equipmode` |
-| Ganti mode upstream (EPON/GPON/XPON) | `epon` (via telnet) |
+| Ganti mode upstream (EPON/GPON/XPON) | `epon` (telnet; web `set.cgi` hanya jika CLI tidak punya perintahnya) |
 | Alur lengkap step-by-step | `full` |
 | **Stasiun otomatis: colok-cabut, ganti modem sendiri** | **`batch`** |
 | Tampilan terminal keren (warna, STEP, progress, alert) | otomatis / `--plain` |

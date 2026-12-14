@@ -198,9 +198,9 @@ def test_get_upport_mode_tanpa_stconfigport(monkeypatch):
     assert mh.get_upport_mode("h", "cookie") is None
 
 
-def test_set_upport_mode_http_sudah_dihapus():
-    """Set EPON wajib lewat telnet; jalur web sengaja dihapus."""
-    assert not hasattr(mh, "set_upport_mode_http")
+def test_set_upport_mode_http_ada_untuk_last_resort():
+    """Jalur web hanya dipakai kalau CLI tidak punya `set upport`."""
+    assert callable(getattr(mh, "set_upport_mode_http", None))
 
 
 def test_default_hosts_ikut_ip_254():

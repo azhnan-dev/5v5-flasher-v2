@@ -24,7 +24,7 @@ Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di
 | Reboot modem | `reboot` | `steps/telnet_client.py` |
 | **Flash massal otomatis (station colok-cabut)** | **`batch`** | `steps/batch.py` |
 
-**Fase 2 SELESAI:** flash ternyata bisa lewat halaman web **Firmware Upgrade** (`Firmwareupload.cgi`) — lihat `flash-web`. Jadi replikasi UDP multicast (`OntSoftwareBroadcaster`) **tidak diperlukan**. Set mode upstream **hanya lewat telnet** (`epon`); jalur web `upport-web`/`set.cgi` sudah dihapus karena tidak reliabel.
+**Fase 2 SELESAI:** flash ternyata bisa lewat halaman web **Firmware Upgrade** (`Firmwareupload.cgi`) — lihat `flash-web`. Jadi replikasi UDP multicast (`OntSoftwareBroadcaster`) **tidak diperlukan**. Set mode upstream **lewat telnet** (`epon`); web `set.cgi` cuma dipakai sebagai **last resort** kalau CLI firmware menjawab `ERROR::Command is not existed` (perintahnya memang tidak ada).
 
 ### Endpoint web UI asli (terverifikasi di EG8145V5)
 
@@ -35,7 +35,7 @@ Port dari `5v5 - tahun 2024 R022` (Windows .exe/.bat) ke Python stdlib, jalan di
 | Upload config | `POST <form action>` = `/html/ssmp/cfgfile/cfgfileupload.cgi?RequestFile=html/ssmp/reset/reset.asp&FileType=config` (field `onttoken` + `browse`) |
 | Backup config | `POST /html/ssmp/cfgfile/cfgfiledown.cgi?&RequestFile=html/ssmp/cfgfile/cfgfile.asp` (body `x.X_HW_Token=<onttoken>`) → `hw_ctree.xml` |
 | Upload firmware | `POST <form action>` = `/html/ssmp/fireware/Firmwareupload.cgi?RequestFile=/html/ssmp/reset/reset.asp&FileType=image` (field `onttoken` + `browse`) |
-| Set upport mode (`set.cgi`) | **tidak dipakai lagi** — dulu `POST /html/ssmp/mainupportcfg/set.cgi?...&x=InternetGatewayDevice.DeviceInfo`; sekarang set mode hanya lewat telnet |
+| Set upport mode (`set.cgi`) | **last resort** — `POST /html/ssmp/mainupportcfg/set.cgi?...&x=InternetGatewayDevice.DeviceInfo`; hanya dipakai kalau CLI tidak punya `set upport` |
 | Reboot | `y=InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard` |
 
 > **Adaptif antar-versi firmware.** URL upload **tidak di-hardcode**: diambil dari
@@ -211,8 +211,10 @@ Telnet → `set upport mode 2 upportid 0x102001` (EPON) → `EquipMode.sh off` �
 > **Beda firmware (penting):** sebagian firmware menolak bentuk `... upportid 0x...`
 > dengan `ERROR::Command is not right`, tapi menerima **`set upport mode 2` polos**
 > (`success!`). Karena itu `set_upport_telnet()` mencoba varian berurutan:
-> `set upport mode N upportid 0x...` → `set upport mode N`. Kalau keduanya gagal,
-> langkah EPON dinyatakan **gagal** (tidak ada fallback web lagi).
+> `set upport mode N upportid 0x...` → `set upport mode N`. Kalau keduanya dijawab
+> **`ERROR::Command is not existed`** (CLI memang tidak punya `set upport`, mis. unit
+> `HWTCF177E9B8`), baru dipakai **web `set.cgi`**. Error lain (permission/timeout)
+> tetap dianggap gagal - tidak pindah ke web.
 > Hasil juga dinilai dari **perintah set itu sendiri** (`success!`), bukan dari
 > seluruh rangkaian — `shell`/`EquipMode.sh off`/`reboot` memang sering memutus
 > koneksi dan dulu membuat mode yang sudah terset dianggap gagal.

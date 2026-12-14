@@ -707,3 +707,60 @@ def test_wait_reboot_start_tahan_error_ping(monkeypatch):
 
     monkeypatch.setattr(batch, "wait_for_down", meledak)
     batch._wait_reboot_start("h")      # tidak boleh melempar
+
+
+# --- fallback web SEMPIT (hanya kalau CLI tidak punya perintahnya) --------
+
+def test_telnet_missing_hanya_untuk_command_is_not_existed():
+    assert batch._telnet_missing("set upport mode 2: ERROR::Command is not existed")
+    assert not batch._telnet_missing("Permission denied")
+    assert not batch._telnet_missing("ERROR::Command is not right")
+    assert not batch._telnet_missing("login gagal")
+
+
+def test_fallback_web_tidak_dipakai_kalau_telnet_sukses(monkeypatch):
+    monkeypatch.setattr(batch, "set_upport_telnet",
+                        lambda *a, **k: (True, "success!"))
+    monkeypatch.setattr(batch, "set_upport_mode_http",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("web dipanggil")))
+
+    ok, _ = batch.set_upport_with_fallback("h", mode=2)
+    assert ok is True
+
+
+def test_fallback_web_tidak_dipakai_kalau_error_bukan_missing(monkeypatch):
+    monkeypatch.setattr(batch, "set_upport_telnet",
+                        lambda *a, **k: (False, "ERROR::Command is not right"))
+    monkeypatch.setattr(batch, "set_upport_mode_http",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("web dipanggil")))
+
+    ok, detail = batch.set_upport_with_fallback("h", mode=2)
+    assert ok is False
+    assert "not right" in detail
+
+
+def test_fallback_web_dipakai_kalau_command_is_not_existed(monkeypatch):
+    monkeypatch.setattr(batch, "set_upport_telnet",
+                        lambda *a, **k: (False, "set upport mode 2: ERROR::Command is not existed"))
+    monkeypatch.setattr(batch, "wait_for_port", lambda *a, **k: True)
+    monkeypatch.setattr(batch, "login_wait",
+                        lambda host, timeout=180, quiet=False: (True, "cookie"))
+    monkeypatch.setattr(batch, "set_upport_mode_http",
+                        lambda host, cookie, mode, upportid=None, reboot=True, verbose=True:
+                        (True, '{"result": 0}'))
+
+    ok, detail = batch.set_upport_with_fallback("h", mode=2)
+    assert ok is True
+    assert "web" in detail
+
+
+def test_fallback_web_login_gagal_jadi_gagal(monkeypatch):
+    monkeypatch.setattr(batch, "set_upport_telnet",
+                        lambda *a, **k: (False, "ERROR::Command is not existed"))
+    monkeypatch.setattr(batch, "wait_for_port", lambda *a, **k: True)
+    monkeypatch.setattr(batch, "login_wait",
+                        lambda host, timeout=180, quiet=False: (False, ""))
+
+    ok, detail = batch.set_upport_with_fallback("h", mode=2)
+    assert ok is False
+    assert "login gagal" in detail
